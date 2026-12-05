@@ -14,7 +14,7 @@ from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronostic
 
 st.set_page_config(
     page_title="Cast · Demanda & PM",
-    page_icon="◆",
+    page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -47,7 +47,7 @@ def aplicar_estilos():
                 background-color: #F5F4F0;
             }
 
-            /* Barra lateral sobria y estructurada */
+            /* Barra lateral sobria */
             section[data-testid="stSidebar"] {
                 background-color: #FCFBF9;
                 border-right: 1px solid #E2DFD7;
@@ -82,7 +82,7 @@ def aplicar_estilos():
                 font-weight: 600;
             }
 
-            /* Tablas y gráficos con borde fino sin sombra pesada */
+            /* Tablas y gráficos con borde fino */
             div[data-testid="stPlotlyChart"],
             div[data-testid="stDataFrame"] {
                 background-color: #FCFBF9;
@@ -129,7 +129,7 @@ def aplicar_estilos():
                 border-left: 4px solid #A85A3A;
                 border-radius: 10px;
                 padding: 12px 20px;
-                margin-bottom: 20px;
+                margin-bottom: 12px;
             }
 
             .pm-eyebrow {
@@ -151,6 +151,15 @@ def aplicar_estilos():
             .pm-meta {
                 color: #646C75;
                 font-size: 0.82rem;
+            }
+
+            /* Barra superior de navegación */
+            div[data-testid="stSegmentedControl"] {
+                background-color: #FCFBF9;
+                border: 1px solid #E2DFD7;
+                border-radius: 10px;
+                padding: 4px;
+                margin-bottom: 18px;
             }
 
             /* Mensajes de chat sobrios */
@@ -534,14 +543,15 @@ def vista_asistente_pm():
                 st.session_state["pm_prompt_pendiente"] = sug
 
     for m in mensajes:
-            with st.chat_message(m["role"]):
-                st.markdown(m["content"])
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"])
 
     prompt = st.chat_input("Escribe tu consulta...")
     if "pm_prompt_pendiente" in st.session_state and not prompt:
         prompt = st.session_state.pop("pm_prompt_pendiente")
 
     if prompt:
+        mensajes.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
         try:
@@ -573,9 +583,16 @@ with st.sidebar:
     nombres = list(area["datasets"])
     nombre = st.selectbox("Conjunto activo", nombres, key=ds_key, placeholder="Carga un archivo", disabled=not nombres)
     st.divider()
-    pagina = st.radio("Navegación", PAGINAS)
-    st.divider()
     st.caption("Sesión local activa · Datos en memoria.")
+
+pagina_seleccionada = st.segmented_control(
+    "Sección",
+    PAGINAS,
+    default=PAGINAS[0],
+    key="nav_top",
+    label_visibility="collapsed",
+)
+pagina = pagina_seleccionada or PAGINAS[0]
 
 banner_superior(espacio, pagina)
 
@@ -587,7 +604,7 @@ if pagina == PAGINAS[1]:
     vista_datos(area, espacio)
 elif pagina == "Asistente PM":
     vista_asistente_pm()
-elif pagina == PAGINAS[4]:
+elif pagina == PAGINAS[5]:
     historial(area)
 elif datos is None:
     st.subheader(pagina)
