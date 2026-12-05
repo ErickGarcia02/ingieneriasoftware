@@ -5,3 +5,4 @@ openpyxl>=3.1,<4
 altair==6.3.0
 plotly>=6,<7
 statsmodels>=0.14.6,<0.15
+google-genai>=1.0.0

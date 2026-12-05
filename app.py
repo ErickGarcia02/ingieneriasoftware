@@ -9,11 +9,19 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from asistente_pm import responder_pm
 from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronosticar
 
 st.set_page_config(page_title="Cast · Demanda", page_icon="📈", layout="wide")
 AREAS = ["Operaciones", "Ventas", "Servicio al Cliente", "Finanzas"]
-PAGINAS = ["Dashboard", "Fuentes y conjuntos de datos", "Pipeline y calidad", "Modelos y pronósticos", "Historial"]
+PAGINAS = [
+    "Dashboard",
+    "Fuentes y conjuntos de datos",
+    "Pipeline y calidad",
+    "Modelos y pronósticos",
+    "Asistente PM",
+    "Historial",
+]
 EJEMPLO = (Path(__file__).parent / "ejemplo_tickets.csv").read_bytes()
 HUECOS = ["Repetir último valor", "Usar cero"]
 
@@ -29,8 +37,18 @@ def registrar(area, tipo, nombre, estado, detalle):
 def guardar_datos(area, nombre, fuente, serie, errores, validas, total, promedio, huecos, unidad):
     anterior = area["datasets"].get(nombre)
     version = anterior["version"] + 1 if anterior else 1
-    datos = dict(nombre=nombre, fuente=fuente, serie=serie, errores=errores, validas=validas, total=total,
-                 promedio=promedio, huecos=huecos, unidad=unidad, version=version)
+    datos = dict(
+        nombre=nombre,
+        fuente=fuente,
+        serie=serie,
+        errores=errores,
+        validas=validas,
+        total=total,
+        promedio=promedio,
+        huecos=huecos,
+        unidad=unidad,
+        version=version,
+    )
     area["datasets"][nombre] = datos
     registrar(area, "Importación", nombre, "Completada", f"v{version} · {validas}/{total} filas válidas · {fuente}")
     return datos
@@ -38,8 +56,16 @@ def guardar_datos(area, nombre, fuente, serie, errores, validas, total, promedio
 
 def ejecutar(area, datos, h, modelo):
     resultado = pronosticar(datos["serie"], h, modelo, datos["huecos"])
-    resultado.update(id=uuid4().hex[:8], fecha=ahora(), dataset=datos["nombre"], version=datos["version"],
-                     horizonte=h, seleccion=modelo, corte=datos["serie"].index[-1], promedio=datos["promedio"])
+    resultado.update(
+        id=uuid4().hex[:8],
+        fecha=ahora(),
+        dataset=datos["nombre"],
+        version=datos["version"],
+        horizonte=h,
+        seleccion=modelo,
+        corte=datos["serie"].index[-1],
+        promedio=datos["promedio"],
+    )
     area["runs"].insert(0, resultado)
     registrar(area, "Pronóstico", datos["nombre"], "Completado", f"{resultado['modelo']} · {h} días · {resultado['id']}")
     return resultado
@@ -50,7 +76,9 @@ def estado_inicial():
     demo = pd.read_csv(BytesIO(EJEMPLO))
     serie, errores, validas = limpiar(demo, "Fecha", "Tickets", True, "Punto", True)
     op = areas["Operaciones"]
-    datos = guardar_datos(op, "Tickets de ejemplo", "CSV simulado", serie, errores, validas, len(demo), False, HUECOS[0], "Tickets")
+    datos = guardar_datos(
+        op, "Tickets de ejemplo", "CSV simulado", serie, errores, validas, len(demo), False, HUECOS[0], "Tickets"
+    )
     ejecutar(op, datos, 14, AUTO)
     return areas
 
@@ -62,20 +90,41 @@ def csv(df):
 def grafica(lineas, titulo_y):
     fig = go.Figure()
     for nombre, serie, color, estilo in lineas:
-        fig.add_scatter(x=serie.index, y=serie, name=nombre, mode="lines+markers" if len(serie) <= 30 else "lines",
-                        line=dict(color=color, width=2.6, dash=estilo), marker=dict(size=5),
-                        hovertemplate="%{x|%d/%m/%Y}<br>%{y:,.2f}<extra>%{fullData.name}</extra>")
-    fig.update_layout(height=355, margin=dict(l=10, r=12, t=10, b=16), hovermode="x unified",
-                      legend=dict(orientation="h", y=-0.14), yaxis_title=titulo_y)
+        fig.add_scatter(
+            x=serie.index,
+            y=serie,
+            name=nombre,
+            mode="lines+markers" if len(serie) <= 30 else "lines",
+            line=dict(color=color, width=2.6, dash=estilo),
+            marker=dict(size=5),
+            hovertemplate="%{x|%d/%m/%Y}<br>%{y:,.2f}<extra>%{fullData.name}</extra>",
+        )
+    fig.update_layout(
+        height=355,
+        margin=dict(l=10, r=12, t=10, b=16),
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.14),
+        yaxis_title=titulo_y,
+    )
     return fig
 
 
 def vista_datos(area, espacio):
     st.subheader("Fuentes y conjuntos de datos")
     if area["datasets"]:
-        st.dataframe(pd.DataFrame([{"Conjunto": d["nombre"], "Fuente": d["fuente"], "Versión": d["version"],
-                                    "Filas válidas": d["validas"]} for d in area["datasets"].values()]),
-                     hide_index=True, width="stretch")
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Conjunto": d["nombre"],
+                    "Fuente": d["fuente"],
+                    "Versión": d["version"],
+                    "Filas válidas": d["validas"],
+                }
+                for d in area["datasets"].values()
+            ]),
+            hide_index=True,
+            width="stretch",
+        )
     st.download_button("Descargar plantilla CSV", EJEMPLO, "plantilla_cast.csv", "text/csv")
     archivo = st.file_uploader("Subir archivo local", type=["csv", "xlsx"], key=f"archivo-{espacio}")
     if archivo is None:
@@ -106,7 +155,9 @@ def vista_datos(area, espacio):
     frame.columns = frame.columns.astype(str)
     with st.expander(f"Vista previa · {len(frame):,} filas", expanded=True):
         st.dataframe(frame.head(8), hide_index=True, width="stretch")
-    nombre = st.text_input("Nombre del conjunto", value=Path(archivo.name).stem, key=f"nombre-{espacio}-{archivo.file_id}").strip()
+    nombre = st.text_input(
+        "Nombre del conjunto", value=Path(archivo.name).stem, key=f"nombre-{espacio}-{archivo.file_id}"
+    ).strip()
     if nombre in area["datasets"]:
         st.info("La importación guardará una nueva versión. Incluye el historial completo y los resultados reales nuevos.")
     cols = st.columns(2)
@@ -116,19 +167,36 @@ def vista_datos(area, espacio):
     with st.expander("Formato y reglas de limpieza"):
         orden = st.checkbox("Interpretar fechas ambiguas como día/mes", True)
         decimal = st.radio("Separador decimal", ["Punto", "Coma"], horizontal=True)
-        operacion = st.radio("Combinar valores del mismo día", ["Suma", "Promedio"], horizontal=True, disabled=valor == CONTEO)
+        operacion = st.radio(
+            "Combinar valores del mismo día", ["Suma", "Promedio"], horizontal=True, disabled=valor == CONTEO
+        )
         huecos = st.selectbox("Días sin registros para el pronóstico", HUECOS)
-        st.caption("Las filas con fecha inválida o volumen negativo o vacío quedan en el reporte de calidad. Varias filas del mismo día pueden representar eventos distintos.")
+        st.caption(
+            "Las filas con fecha inválida o volumen negativo o vacío quedan en el reporte de calidad. "
+            "Varias filas del mismo día pueden representar eventos distintos."
+        )
     if st.button("Importar conjunto", type="primary", disabled=not nombre):
         try:
             serie, errores, validas = limpiar(frame, fecha, valor, orden, decimal, operacion == "Suma")
             if not validas:
                 st.dataframe(errores.head(100), hide_index=True)
                 raise ValueError("Ninguna fila tiene fecha y volumen válidos.")
-            guardar_datos(area, nombre, archivo.name, serie, errores, validas, len(frame),
-                          operacion == "Promedio" and valor != CONTEO, huecos, "Eventos" if valor == CONTEO else valor)
+            guardar_datos(
+                area,
+                nombre,
+                archivo.name,
+                serie,
+                errores,
+                validas,
+                len(frame),
+                operacion == "Promedio" and valor != CONTEO,
+                huecos,
+                "Eventos" if valor == CONTEO else valor,
+            )
             st.session_state[f"activar-{espacio}"] = nombre
-            st.session_state[f"aviso-{espacio}"] = f"{nombre} importado. Abre Modelos y pronósticos para generar su proyección."
+            st.session_state[f"aviso-{espacio}"] = (
+                f"{nombre} importado. Abre Modelos y pronósticos para generar su proyección."
+            )
             st.rerun()
         except (ValueError, OverflowError) as e:
             registrar(area, "Importación", nombre, "Fallida", str(e))
@@ -142,7 +210,9 @@ def calidad(datos):
     b.metric("Filas válidas", datos["validas"])
     c.metric("Filas excluidas", len(datos["errores"]))
     d.metric("Días sin registros", int(datos["serie"].isna().sum()))
-    st.caption(f"{datos['fuente']} · Versión {datos['version']} · Tratamiento de días vacíos: {datos['huecos'].lower()}.")
+    st.caption(
+        f"{datos['fuente']} · Versión {datos['version']} · Tratamiento de días vacíos: {datos['huecos'].lower()}."
+    )
     if not datos["errores"].empty:
         st.markdown("**Registros excluidos**")
         st.dataframe(datos["errores"], hide_index=True, width="stretch")
@@ -170,12 +240,21 @@ def modelos(area, datos, espacio, vigente):
     if vigente:
         st.caption(f"Resultado guardado · {vigente['modelo']} · {vigente['horizonte']} días · {vigente['fecha']}")
         st.dataframe(vigente["metricas"], hide_index=True, width="stretch")
-        st.caption(f"Validación con tres bloques consecutivos de {vigente['ancho']} días. MAE se expresa en unidades de volumen. WAPE es el error absoluto total dividido entre el volumen real total y queda vacío si ese volumen es cero.")
+        st.caption(
+            f"Validación con tres bloques consecutivos de {vigente['ancho']} días. MAE se expresa en unidades de volumen. "
+            "WAPE es el error absoluto total dividido entre el volumen real total y queda vacío si ese volumen es cero."
+        )
         if vigente["fallos"]:
             st.warning("Modelos sin ajuste válido: " + ", ".join(vigente["fallos"]))
         val = vigente["validacion"].set_index("Fecha")
         st.markdown("**Validación histórica del modelo elegido**")
-        st.plotly_chart(grafica([("Real", val.Real, "#314E6B", "solid"), ("Pronóstico", val["Pronóstico"], "#00806B", "dash")], datos["unidad"]), width="stretch")
+        st.plotly_chart(
+            grafica(
+                [("Real", val.Real, "#314E6B", "solid"), ("Pronóstico", val["Pronóstico"], "#00806B", "dash")],
+                datos["unidad"],
+            ),
+            width="stretch",
+        )
         resultados(vigente)
 
 
@@ -192,8 +271,14 @@ def dashboard(datos, run):
     a, b, c = st.columns(3)
     a.metric("Último día observado", f"{datos['serie'].dropna().iloc[-1]:,.2f}")
     b.metric("Días con datos", f"{datos['serie'].count():,}")
-    c.metric("Demanda prevista" if not datos["promedio"] else "Promedio previsto",
-             (f"{(run['futuro']['Pronóstico'].mean() if datos['promedio'] else run['futuro']['Pronóstico'].sum()):,.1f}" if run else "Pendiente"))
+    c.metric(
+        "Demanda prevista" if not datos["promedio"] else "Promedio previsto",
+        (
+            f"{(run['futuro']['Pronóstico'].mean() if datos['promedio'] else run['futuro']['Pronóstico'].sum()):,.1f}"
+            if run
+            else "Pendiente"
+        ),
+    )
     if run:
         st.caption(f"{run['modelo']} · Próximos {run['horizonte']} días · Corte {run['corte']:%d/%m/%Y}")
     else:
@@ -204,7 +289,10 @@ def dashboard(datos, run):
         lineas.append(("Pronóstico", proy, "#00806B", "dash"))
     st.plotly_chart(grafica(lineas, datos["unidad"]), width="stretch")
     if semanal:
-        st.caption("Semana de lunes a domingo. Histórico y pronóstico se agrupan por separado e incluyen solo los días que corresponden a cada tramo.")
+        st.caption(
+            "Semana de lunes a domingo. Histórico y pronóstico se agrupan por separado e incluyen solo los días que "
+            "corresponden a cada tramo."
+        )
     if run:
         with st.expander("Ver valores del pronóstico"):
             resultados(run)
@@ -222,7 +310,10 @@ def historial(area):
     if not runs:
         return
     por_id = {r["id"]: r for r in runs}
-    etiquetas = {r["id"]: f"{r['dataset']} · v{r['version']} · {r['modelo']} · {r['horizonte']} días · {r['id']}" for r in runs}
+    etiquetas = {
+        r["id"]: f"{r['dataset']} · v{r['version']} · {r['modelo']} · {r['horizonte']} días · {r['id']}"
+        for r in runs
+    }
     elegido = st.selectbox("Consultar un pronóstico guardado", list(por_id), format_func=etiquetas.get)
     run = por_id[elegido]
     real = area["datasets"][run["dataset"]]["serie"]
@@ -239,6 +330,53 @@ def historial(area):
         c.metric("WAPE observado", f"{100 * error.sum() / total:.1f} %" if total else "Sin volumen")
         st.dataframe(comp.reset_index(), hide_index=True, width="stretch")
     resultados(run)
+
+
+def vista_asistente_pm():
+    st.subheader("Asistente de Administración de Proyectos (Gemini)")
+    st.caption("Consultas sobre Scrum, planificación, cronogramas, gestión de riesgos y alcance.")
+
+    with st.expander("Configuración de Gemini y preguntas de prueba", expanded=False):
+        api_key = st.text_input(
+            "Gemini API Key",
+            type="password",
+            placeholder="Déjalo vacío si ya configuraste GEMINI_API_KEY en el entorno",
+        )
+        modelo = st.text_input("Modelo de Gemini", value="gemini-3.8-flash")
+        preguntas_demo = [
+            "¿Cómo manejar un cambio de alcance a mitad de un Sprint en Scrum?",
+            "Explícame cómo priorizar riesgos en una matriz de probabilidad e impacto.",
+            "¿Qué es la ruta crítica y qué pasa si se retrasa una tarea en ella?",
+        ]
+        cols = st.columns(len(preguntas_demo))
+        for i, p in enumerate(preguntas_demo):
+            if cols[i].button(p, key=f"pm-demo-{i}"):
+                st.session_state["pm_pregunta_rapida"] = p
+        if st.button("Limpiar conversación", key="pm-limpiar"):
+            st.session_state["pm_historial"] = []
+            st.rerun()
+
+    mensajes = st.session_state.setdefault("pm_historial", [])
+    for m in mensajes:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"])
+
+    prompt = st.chat_input("Escribe tu pregunta sobre administración de proyectos...")
+    if "pm_pregunta_rapida" in st.session_state and not prompt:
+        prompt = st.session_state.pop("pm_pregunta_rapida")
+
+    if prompt:
+        mensajes.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        try:
+            with st.spinner("Consultando a Gemini..."):
+                texto_resp = responder_pm(prompt, mensajes[:-1], api_key=api_key, modelo=modelo)
+        except Exception as e:
+            texto_resp = f"⚠️ Error al consultar Gemini: {e}"
+        mensajes.append({"role": "assistant", "content": texto_resp})
+        with st.chat_message("assistant"):
+            st.markdown(texto_resp)
 
 
 if "cast_local_areas" not in st.session_state:
@@ -261,6 +399,8 @@ if aviso := st.session_state.pop(f"aviso-{espacio}", None):
 datos = area["datasets"].get(nombre)
 if pagina == PAGINAS[1]:
     vista_datos(area, espacio)
+elif pagina == "Asistente PM":
+    vista_asistente_pm()
 elif pagina == PAGINAS[4]:
     historial(area)
 elif datos is None:
