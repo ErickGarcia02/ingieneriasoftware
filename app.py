@@ -12,7 +12,13 @@ import streamlit as st
 from asistente_pm import responder_pm
 from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronosticar
 
-st.set_page_config(page_title="Cast · Demanda", page_icon="📈", layout="wide")
+st.set_page_config(
+    page_title="Cast · Demanda & PM",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
 AREAS = ["Operaciones", "Ventas", "Servicio al Cliente", "Finanzas"]
 PAGINAS = [
     "Dashboard",
@@ -24,6 +30,140 @@ PAGINAS = [
 ]
 EJEMPLO = (Path(__file__).parent / "ejemplo_tickets.csv").read_bytes()
 HUECOS = ["Repetir último valor", "Usar cero"]
+
+
+def aplicar_estilos():
+    st.markdown(
+        """
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+            html, body, [class*="css"] {
+                font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            }
+
+            .stApp {
+                background: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+            }
+
+            /* Sidebar más pulido */
+            section[data-testid="stSidebar"] {
+                background-color: #FFFFFF;
+                border-right: 1px solid #E2E8F0;
+            }
+
+            section[data-testid="stSidebar"] .block-container {
+                padding-top: 1.5rem;
+            }
+
+            /* Tarjetas de métricas */
+            div[data-testid="stMetric"] {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-radius: 14px;
+                padding: 16px 20px;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+                transition: transform 0.15s ease, box-shadow 0.15s ease;
+            }
+
+            div[data-testid="stMetric"]:hover {
+                transform: translateY(-1px);
+                box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+            }
+
+            div[data-testid="stMetricLabel"] {
+                color: #64748B;
+                font-size: 0.82rem;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 0.04em;
+            }
+
+            div[data-testid="stMetricValue"] {
+                color: #0F172A;
+                font-weight: 700;
+            }
+
+            /* Contenedor de gráficos y tablas */
+            div[data-testid="stPlotlyChart"],
+            div[data-testid="stDataFrame"] {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-radius: 14px;
+                padding: 10px 12px;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+            }
+
+            /* Botones primarios */
+            button[kind="primary"] {
+                background: linear-gradient(135deg, #0F766E 0%, #0D9488 100%);
+                border: none;
+                border-radius: 10px;
+                font-weight: 600;
+                box-shadow: 0 2px 8px rgba(13, 148, 136, 0.25);
+            }
+
+            button[kind="primary"]:hover {
+                background: linear-gradient(135deg, #115E59 0%, #0F766E 100%);
+            }
+
+            /* Banner superior de sección */
+            .cast-topbar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                background: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-radius: 14px;
+                padding: 12px 18px;
+                margin-bottom: 18px;
+                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+            }
+
+            .cast-badge {
+                display: inline-block;
+                background: #CCFBF1;
+                color: #0F766E;
+                font-weight: 700;
+                font-size: 0.75rem;
+                padding: 4px 10px;
+                border-radius: 999px;
+                letter-spacing: 0.05em;
+            }
+
+            .cast-sub {
+                color: #64748B;
+                font-size: 0.85rem;
+            }
+
+            /* Burbujas del chat del Asistente PM */
+            div[data-testid="stChatMessage"] {
+                border-radius: 14px;
+                padding: 12px 16px;
+                margin-bottom: 10px;
+                border: 1px solid #E2E8F0;
+                background-color: #FFFFFF;
+                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def banner_superior(espacio: str, pagina: str):
+    st.markdown(
+        f"""
+        <div class="cast-topbar">
+            <div>
+                <span class="cast-badge">CAST · {espacio.upper()}</span>
+                <span class="cast-sub" style="margin-left: 10px;">{pagina}</span>
+            </div>
+            <div class="cast-sub">Pronóstico de demanda &amp; Asistente PM</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def ahora():
@@ -95,16 +235,23 @@ def grafica(lineas, titulo_y):
             y=serie,
             name=nombre,
             mode="lines+markers" if len(serie) <= 30 else "lines",
-            line=dict(color=color, width=2.6, dash=estilo),
-            marker=dict(size=5),
-            hovertemplate="%{x|%d/%m/%Y}<br>%{y:,.2f}<extra>%{fullData.name}</extra>",
+            line=dict(color=color, width=2.8, dash=estilo),
+            marker=dict(size=6, line=dict(width=1, color="#FFFFFF")),
+            hovertemplate="%{x|%d/%m/%Y}<br><b>%{y:,.2f}</b><extra>%{fullData.name}</extra>",
         )
     fig.update_layout(
-        height=355,
-        margin=dict(l=10, r=12, t=10, b=16),
+        height=370,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=12, r=14, t=14, b=16),
         hovermode="x unified",
-        legend=dict(orientation="h", y=-0.14),
-        yaxis_title=titulo_y,
+        legend=dict(orientation="h", y=-0.16, x=0),
+        xaxis=dict(showgrid=False, linecolor="#E2E8F0"),
+        yaxis=dict(
+            title=titulo_y,
+            gridcolor="#F1F5F9",
+            zerolinecolor="#E2E8F0",
+        ),
     )
     return fig
 
@@ -250,7 +397,7 @@ def modelos(area, datos, espacio, vigente):
         st.markdown("**Validación histórica del modelo elegido**")
         st.plotly_chart(
             grafica(
-                [("Real", val.Real, "#314E6B", "solid"), ("Pronóstico", val["Pronóstico"], "#00806B", "dash")],
+                [("Real", val.Real, "#0F172A", "solid"), ("Pronóstico", val["Pronóstico"], "#0D9488", "dash")],
                 datos["unidad"],
             ),
             width="stretch",
@@ -265,8 +412,16 @@ def resultados(run):
 
 
 def dashboard(datos, run):
-    st.subheader(datos["nombre"])
-    semanal = st.radio("Vista del dashboard", ["Diaria", "Semanal"], horizontal=True) == "Semanal"
+    st.markdown(f"### {datos['nombre']}")
+    col_ctrl, col_info = st.columns([2, 3])
+    with col_ctrl:
+        semanal = st.radio("Vista del dashboard", ["Diaria", "Semanal"], horizontal=True) == "Semanal"
+    with col_info:
+        if run:
+            st.caption(f"Modelo activo: **{run['modelo']}** · Horizonte: **{run['horizonte']} días** · Corte: **{run['corte']:%d/%m/%Y}**")
+        else:
+            st.info("Abre Modelos y pronósticos para generar el primer resultado de esta versión.")
+
     hist = agrupar(datos["serie"], semanal, datos["promedio"])
     a, b, c = st.columns(3)
     a.metric("Último día observado", f"{datos['serie'].dropna().iloc[-1]:,.2f}")
@@ -279,14 +434,11 @@ def dashboard(datos, run):
             else "Pendiente"
         ),
     )
-    if run:
-        st.caption(f"{run['modelo']} · Próximos {run['horizonte']} días · Corte {run['corte']:%d/%m/%Y}")
-    else:
-        st.info("Abre Modelos y pronósticos para generar el primer resultado de esta versión.")
-    lineas = [("Histórico", hist, "#314E6B", "solid")]
+
+    lineas = [("Histórico", hist, "#0F172A", "solid")]
     if run:
         proy = agrupar(run["futuro"]["Pronóstico"], semanal, datos["promedio"])
-        lineas.append(("Pronóstico", proy, "#00806B", "dash"))
+        lineas.append(("Pronóstico", proy, "#0D9488", "dash"))
     st.plotly_chart(grafica(lineas, datos["unidad"]), width="stretch")
     if semanal:
         st.caption(
@@ -333,56 +485,68 @@ def historial(area):
 
 
 def vista_asistente_pm():
-    st.subheader("Asistente de Administración de Proyectos (Gemini)")
-    st.caption("Consultas sobre Scrum, planificación, cronogramas, gestión de riesgos y alcance.")
+    st.markdown("### Asistente PM")
+    st.caption("Especialista en Scrum, planificación, cronogramas, gestión de riesgos y técnicas de forecasting.")
 
-    with st.expander("Configuración de Gemini y preguntas de prueba", expanded=False):
-        api_key = st.text_input(
-            "Gemini API Key",
-            type="password",
-            placeholder="Déjalo vacío si ya configuraste GEMINI_API_KEY en el entorno",
-        )
-        modelo = st.text_input("Modelo de Gemini", value="gemini-3.8-flash")
-        preguntas_demo = [
-            "¿Cómo manejar un cambio de alcance a mitad de un Sprint en Scrum?",
-            "Explícame cómo priorizar riesgos en una matriz de probabilidad e impacto.",
-            "¿Qué es la ruta crítica y qué pasa si se retrasa una tarea en ella?",
-        ]
-        cols = st.columns(len(preguntas_demo))
-        for i, p in enumerate(preguntas_demo):
-            if cols[i].button(p, key=f"pm-demo-{i}"):
-                st.session_state["pm_pregunta_rapida"] = p
-        if st.button("Limpiar conversación", key="pm-limpiar"):
-            st.session_state["pm_historial"] = []
+    saludo_inicial = {
+        "role": "assistant",
+        "content": (
+            "¡Hola! Soy tu asistente de **Administración de Proyectos y Forecasting**. "
+            "Puedo ayudarte con Scrum, cronogramas, ruta crítica, riesgos, alcance o modelos de pronóstico "
+            "(media móvil, estacionalidad semanal, Holt amortiguado, MAE, RMSE y WAPE)."
+        ),
+    }
+    mensajes = st.session_state.setdefault("pm_historial", [saludo_inicial])
+
+    _, col_btn = st.columns([7, 1])
+    with col_btn:
+        if st.button("Limpiar", key="pm-limpiar"):
+            st.session_state["pm_historial"] = [saludo_inicial]
             st.rerun()
 
-    mensajes = st.session_state.setdefault("pm_historial", [])
+    if len(mensajes) == 1:
+        sugerencias = [
+            "¿Cómo manejo un cambio de alcance a mitad de un Sprint?",
+            "¿Cuándo conviene Holt amortiguado frente a estacionalidad semanal?",
+            "¿Qué es la ruta crítica y cómo afecta un retraso?",
+        ]
+        cols = st.columns(len(sugerencias))
+        for i, sug in enumerate(sugerencias):
+            if cols[i].button(sug, key=f"pm-sug-{i}", use_container_width=True):
+                st.session_state["pm_prompt_pendiente"] = sug
+
     for m in mensajes:
-        with st.chat_message(m["role"]):
+        avatar = "🎯" if m["role"] == "assistant" else "👤"
+        with st.chat_message(m["role"], avatar=avatar):
             st.markdown(m["content"])
 
-    prompt = st.chat_input("Escribe tu pregunta sobre administración de proyectos...")
-    if "pm_pregunta_rapida" in st.session_state and not prompt:
-        prompt = st.session_state.pop("pm_pregunta_rapida")
+    prompt = st.chat_input("Escribe tu pregunta sobre proyectos o forecasting...")
+    if "pm_prompt_pendiente" in st.session_state and not prompt:
+        prompt = st.session_state.pop("pm_prompt_pendiente")
 
     if prompt:
         mensajes.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
+        with st.chat_message("user", avatar="👤"):
             st.markdown(prompt)
         try:
-            with st.spinner("Consultando a Gemini..."):
-                texto_resp = responder_pm(prompt, mensajes[:-1], api_key=api_key, modelo=modelo)
+            with st.spinner("Analizando consulta..."):
+                respuesta = responder_pm(prompt, mensajes[:-1])
         except Exception as e:
-            texto_resp = f"⚠️ Error al consultar Gemini: {e}"
-        mensajes.append({"role": "assistant", "content": texto_resp})
-        with st.chat_message("assistant"):
-            st.markdown(texto_resp)
+            respuesta = f"Ocurrió un problema al consultar el asistente: {e}"
+        mensajes.append({"role": "assistant", "content": respuesta})
+        with st.chat_message("assistant", avatar="🎯"):
+            st.markdown(respuesta)
 
+
+aplicar_estilos()
 
 if "cast_local_areas" not in st.session_state:
     st.session_state.cast_local_areas = estado_inicial()
+
 with st.sidebar:
-    st.title("Cast")
+    st.markdown("## 📈 Cast")
+    st.caption("Analítica de demanda y gestión de proyectos")
+    st.divider()
     espacio = st.selectbox("Espacio de trabajo", AREAS)
     area = st.session_state.cast_local_areas[espacio]
     ds_key = f"conjunto-{espacio}"
@@ -391,11 +555,16 @@ with st.sidebar:
         st.session_state[ds_key] = activar
     nombres = list(area["datasets"])
     nombre = st.selectbox("Conjunto activo", nombres, key=ds_key, placeholder="Carga un archivo", disabled=not nombres)
+    st.divider()
     pagina = st.radio("Navegación", PAGINAS)
-    st.caption("Archivos e historial disponibles durante esta sesión.")
-st.caption(f"CAST  /  {espacio.upper()}")
+    st.divider()
+    st.caption("Datos e historial guardados en esta sesión.")
+
+banner_superior(espacio, pagina)
+
 if aviso := st.session_state.pop(f"aviso-{espacio}", None):
     st.success(aviso)
+
 datos = area["datasets"].get(nombre)
 if pagina == PAGINAS[1]:
     vista_datos(area, espacio)
