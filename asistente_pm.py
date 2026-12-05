@@ -1,8 +1,8 @@
 from google import genai
 from google.genai import types
 
-GEMINI_API_KEY = "AQ.Ab8RN6IFdxfRmB9oKZtvkU8K7RQ7qVK4VBltjBZaVuK-Eze1Bg"
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_API_KEY = "TU_NUEVA_API_KEY_AQUI"
+DEFAULT_MODEL = "gemini-flash-latest"
 
 FAQ_PM_Y_FORECASTING = """
 BASE DE CONOCIMIENTO Y BUENAS PRÁCTICAS (ADMINISTRACIÓN DE PROYECTOS Y FORECASTING):
@@ -27,12 +27,12 @@ BASE DE CONOCIMIENTO Y BUENAS PRÁCTICAS (ADMINISTRACIÓN DE PROYECTOS Y FORECAS
 - Holt · tendencia amortiguada (Holt's Damped Trend): Suavizamiento exponencial con tendencia amortiguada; útil cuando existe tendencia pero conviene evitar que se proyecte linealmente al infinito en horizontes largos.
 - Selección automática por menor MAE: Evalúa los modelos candidatos en validación histórica y elige el de menor MAE (Error Absoluto Medio).
 - Métricas de evaluación:
-  * MAE (Mean Absolute Error): Promedio del error absoluto en las mismas unidades del volumen (ej. tickets o eventos).
-  * RMSE (Root Mean Squared Error): Raíz del error cuadrático medio; penaliza más los errores grandes o atípicos.
-  * WAPE (%): Error absoluto total dividido entre el volumen real total (en porcentaje); útil para evaluar error global acumulado.
+  - MAE (Mean Absolute Error): Promedio del error absoluto en las mismas unidades del volumen (ej. tickets o eventos).
+  - RMSE (Root Mean Squared Error): Raíz del error cuadrático medio; penaliza más los errores grandes o atípicos.
+  - WAPE (%): Error absoluto total dividido entre el volumen real total (en porcentaje); útil para evaluar error global acumulado.
 - Preparación de series y límites de pronóstico:
-  * Días sin registros ("huecos"): Repetir último valor (forward fill) o usar cero afecta el nivel de la serie y las métricas de validación.
-  * Bandas / límites: Referencia empírica construida a partir del percentil 90 del error absoluto en validación.
+  - Días sin registros ("huecos"): Repetir último valor (forward fill) o usar cero afecta el nivel de la serie y las métricas de validación.
+  - Bandas / límites: Referencia empírica construida a partir del percentil 90 del error absoluto en validación.
 """
 
 SYSTEM_INSTRUCTION_PM = f"""
@@ -48,8 +48,8 @@ Tus reglas de respuesta:
 
 def responder_pm(mensaje: str, historial: list[dict]) -> str:
     clave = GEMINI_API_KEY.strip()
-    if not clave or clave == "PEGA_AQUI_TU_API_KEY_DE_GEMINI":
-        raise ValueError("Pega tu API Key de Gemini en GEMINI_API_KEY dentro de asistente_pm.py.")
+    if not clave or clave == "TU_NUEVA_API_KEY_AQUI":
+        raise ValueError("Configura una API Key válida en GEMINI_API_KEY dentro de asistente_pm.py.")
 
     cliente = genai.Client(api_key=clave)
 
