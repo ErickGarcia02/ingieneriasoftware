@@ -1,8 +1,7 @@
-from google import genai
-from google.genai import types
+from openai import OpenAI
 
-GEMINI_API_KEY = "AQ.Ab8RN6IFdxfRmB9oKZtvkU8K7RQ7qVK4VBltjBZaVuK-Eze1Bg"
-DEFAULT_MODEL = "gemini-flash-latest"
+GROQ_API_KEY = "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"
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 FAQ_PM_Y_FORECASTING = """
 BASE DE CONOCIMIENTO Y BUENAS PRÁCTICAS (ADMINISTRACIÓN DE PROYECTOS Y FORECASTING):
@@ -47,31 +46,26 @@ Tus reglas de respuesta:
 
 
 def responder_pm(mensaje: str, historial: list[dict]) -> str:
-    clave = GEMINI_API_KEY.strip()
-    if not clave or clave == "TU_NUEVA_API_KEY_AQUI":
-        raise ValueError("Configura una API Key válida en GEMINI_API_KEY dentro de asistente_pm.py.")
+    clave = GROQ_API_KEY.strip()
+    if not clave or clave == "PEGA_AQUI_TU_API_KEY_DE_GROQ":
+        raise ValueError("Configura tu API Key de Groq en GROQ_API_KEY dentro de asistente_pm.py.")
 
-    cliente = genai.Client(api_key=clave)
+    cliente = OpenAI(
+        api_key=clave,
+        base_url="https://api.groq.com/openai/v1",
+    )
 
-    turnos = []
+    mensajes = [{"role": "system", "content": SYSTEM_INSTRUCTION_PM}]
     for item in historial[-8:]:
-        rol = "Usuario" if item.get("role") == "user" else "Asistente"
+        rol = item.get("role")
         contenido = (item.get("content") or "").strip()
-        if contenido:
-            turnos.append(f"{rol}: {contenido}")
+        if rol in ("user", "assistant") and contenido:
+            mensajes.append({"role": rol, "content": contenido})
+    mensajes.append({"role": "user", "content": mensaje})
 
-    prompt = (
-        "Historial reciente:\n" + "\n".join(turnos) + f"\n\nMensaje actual:\n{mensaje}"
-        if turnos
-        else mensaje
-    )
-
-    resp = cliente.models.generate_content(
+    resp = cliente.chat.completions.create(
         model=DEFAULT_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_INSTRUCTION_PM,
-            temperature=0.3,
-        ),
+        temperature=0.3,
+        messages=mensajes,
     )
-    return resp.text or "No se pudo generar una respuesta."
+    return resp.choices[0].message.content or "No se pudo generar una respuesta."
