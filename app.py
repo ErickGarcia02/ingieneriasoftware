@@ -534,17 +534,15 @@ def vista_asistente_pm():
                 st.session_state["pm_prompt_pendiente"] = sug
 
     for m in mensajes:
-        avatar = "◆" if m["role"] == "assistant" else "●"
-        with st.chat_message(m["role"], avatar=avatar):
-            st.markdown(m["content"])
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
 
     prompt = st.chat_input("Escribe tu consulta...")
     if "pm_prompt_pendiente" in st.session_state and not prompt:
         prompt = st.session_state.pop("pm_prompt_pendiente")
 
     if prompt:
-        mensajes.append({"role": "user", "content": prompt})
-        with st.chat_message("user", avatar="●"):
+        with st.chat_message("user"):
             st.markdown(prompt)
         try:
             with st.spinner("Procesando consulta..."):
@@ -552,7 +550,7 @@ def vista_asistente_pm():
         except Exception as e:
             respuesta = f"No se pudo completar la consulta: {e}"
         mensajes.append({"role": "assistant", "content": respuesta})
-        with st.chat_message("assistant", avatar="◆"):
+        with st.chat_message("assistant"):
             st.markdown(respuesta)
 
 
