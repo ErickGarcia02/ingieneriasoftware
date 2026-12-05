@@ -14,7 +14,7 @@ from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronostic
 
 st.set_page_config(
     page_title="Cast · Demanda & PM",
-    page_icon="📈",
+    page_icon="◆",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -36,114 +36,130 @@ def aplicar_estilos():
     st.markdown(
         """
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
             html, body, [class*="css"] {
                 font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+                color: #1E242B;
             }
 
             .stApp {
-                background: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+                background-color: #F5F4F0;
             }
 
-            /* Sidebar más pulido */
+            /* Barra lateral sobria y estructurada */
             section[data-testid="stSidebar"] {
-                background-color: #FFFFFF;
-                border-right: 1px solid #E2E8F0;
+                background-color: #FCFBF9;
+                border-right: 1px solid #E2DFD7;
             }
 
             section[data-testid="stSidebar"] .block-container {
-                padding-top: 1.5rem;
+                padding-top: 1.6rem;
+                padding-bottom: 1.5rem;
             }
 
-            /* Tarjetas de métricas */
+            /* Tarjetas de indicadores ejecutivos */
             div[data-testid="stMetric"] {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 14px;
+                background-color: #FCFBF9;
+                border: 1px solid #E2DFD7;
+                border-radius: 10px;
                 padding: 16px 20px;
-                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-                transition: transform 0.15s ease, box-shadow 0.15s ease;
-            }
-
-            div[data-testid="stMetric"]:hover {
-                transform: translateY(-1px);
-                box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+                box-shadow: none;
             }
 
             div[data-testid="stMetricLabel"] {
-                color: #64748B;
-                font-size: 0.82rem;
+                color: #646C75;
+                font-size: 0.74rem;
                 font-weight: 600;
                 text-transform: uppercase;
-                letter-spacing: 0.04em;
+                letter-spacing: 0.08em;
             }
 
             div[data-testid="stMetricValue"] {
-                color: #0F172A;
-                font-weight: 700;
+                font-family: 'JetBrains Mono', monospace;
+                color: #1E242B;
+                font-size: 1.55rem;
+                font-weight: 600;
             }
 
-            /* Contenedor de gráficos y tablas */
+            /* Tablas y gráficos con borde fino sin sombra pesada */
             div[data-testid="stPlotlyChart"],
             div[data-testid="stDataFrame"] {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 14px;
-                padding: 10px 12px;
-                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+                background-color: #FCFBF9;
+                border: 1px solid #E2DFD7;
+                border-radius: 10px;
+                padding: 10px 14px;
             }
 
-            /* Botones primarios */
+            /* Botones primarios en cobre sobrio */
             button[kind="primary"] {
-                background: linear-gradient(135deg, #0F766E 0%, #0D9488 100%);
-                border: none;
-                border-radius: 10px;
+                background-color: #A85A3A;
+                border: 1px solid #8F4A2E;
+                border-radius: 8px;
+                color: #FCFBF9;
                 font-weight: 600;
-                box-shadow: 0 2px 8px rgba(13, 148, 136, 0.25);
             }
 
             button[kind="primary"]:hover {
-                background: linear-gradient(135deg, #115E59 0%, #0F766E 100%);
+                background-color: #8F4A2E;
+                border-color: #783C24;
+                color: #FFFFFF;
             }
 
-            /* Banner superior de sección */
-            .cast-topbar {
+            /* Botones secundarios */
+            button[kind="secondary"] {
+                background-color: #FCFBF9;
+                border: 1px solid #D6D1C7;
+                border-radius: 8px;
+                color: #1E242B;
+            }
+
+            button[kind="secondary"]:hover {
+                border-color: #A85A3A;
+                color: #A85A3A;
+            }
+
+            /* Encabezado superior editorial */
+            .pm-header-bar {
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                background: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 14px;
-                padding: 12px 18px;
-                margin-bottom: 18px;
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+                background-color: #FCFBF9;
+                border: 1px solid #E2DFD7;
+                border-left: 4px solid #A85A3A;
+                border-radius: 10px;
+                padding: 12px 20px;
+                margin-bottom: 20px;
             }
 
-            .cast-badge {
-                display: inline-block;
-                background: #CCFBF1;
-                color: #0F766E;
-                font-weight: 700;
-                font-size: 0.75rem;
-                padding: 4px 10px;
-                border-radius: 999px;
-                letter-spacing: 0.05em;
+            .pm-eyebrow {
+                font-family: 'JetBrains Mono', monospace;
+                font-size: 0.72rem;
+                font-weight: 600;
+                letter-spacing: 0.08em;
+                color: #A85A3A;
+                text-transform: uppercase;
             }
 
-            .cast-sub {
-                color: #64748B;
-                font-size: 0.85rem;
+            .pm-breadcrumb {
+                color: #1E242B;
+                font-size: 0.92rem;
+                font-weight: 600;
+                margin-left: 10px;
             }
 
-            /* Burbujas del chat del Asistente PM */
+            .pm-meta {
+                color: #646C75;
+                font-size: 0.82rem;
+            }
+
+            /* Mensajes de chat sobrios */
             div[data-testid="stChatMessage"] {
-                border-radius: 14px;
-                padding: 12px 16px;
+                background-color: #FCFBF9;
+                border: 1px solid #E2DFD7;
+                border-radius: 10px;
+                padding: 14px 18px;
                 margin-bottom: 10px;
-                border: 1px solid #E2E8F0;
-                background-color: #FFFFFF;
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
             }
         </style>
         """,
@@ -154,12 +170,12 @@ def aplicar_estilos():
 def banner_superior(espacio: str, pagina: str):
     st.markdown(
         f"""
-        <div class="cast-topbar">
+        <div class="pm-header-bar">
             <div>
-                <span class="cast-badge">CAST · {espacio.upper()}</span>
-                <span class="cast-sub" style="margin-left: 10px;">{pagina}</span>
+                <span class="pm-eyebrow">{espacio.upper()}</span>
+                <span class="pm-breadcrumb">/ {pagina}</span>
             </div>
-            <div class="cast-sub">Pronóstico de demanda &amp; Asistente PM</div>
+            <div class="pm-meta">Cast · Planificación y Control</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -235,22 +251,24 @@ def grafica(lineas, titulo_y):
             y=serie,
             name=nombre,
             mode="lines+markers" if len(serie) <= 30 else "lines",
-            line=dict(color=color, width=2.8, dash=estilo),
-            marker=dict(size=6, line=dict(width=1, color="#FFFFFF")),
+            line=dict(color=color, width=2.4, dash=estilo),
+            marker=dict(size=5, line=dict(width=1, color="#FCFBF9")),
             hovertemplate="%{x|%d/%m/%Y}<br><b>%{y:,.2f}</b><extra>%{fullData.name}</extra>",
         )
     fig.update_layout(
-        height=370,
+        height=365,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=12, r=14, t=14, b=16),
+        font=dict(family="Plus Jakarta Sans, sans-serif", color="#1E242B"),
+        margin=dict(l=10, r=12, t=12, b=14),
         hovermode="x unified",
         legend=dict(orientation="h", y=-0.16, x=0),
-        xaxis=dict(showgrid=False, linecolor="#E2E8F0"),
+        xaxis=dict(showgrid=False, linecolor="#D6D1C7", tickfont=dict(color="#646C75")),
         yaxis=dict(
             title=titulo_y,
-            gridcolor="#F1F5F9",
-            zerolinecolor="#E2E8F0",
+            gridcolor="#EAE7E1",
+            zerolinecolor="#D6D1C7",
+            tickfont=dict(color="#646C75"),
         ),
     )
     return fig
@@ -397,7 +415,7 @@ def modelos(area, datos, espacio, vigente):
         st.markdown("**Validación histórica del modelo elegido**")
         st.plotly_chart(
             grafica(
-                [("Real", val.Real, "#0F172A", "solid"), ("Pronóstico", val["Pronóstico"], "#0D9488", "dash")],
+                [("Real", val.Real, "#1E242B", "solid"), ("Pronóstico", val["Pronóstico"], "#A85A3A", "dash")],
                 datos["unidad"],
             ),
             width="stretch",
@@ -418,7 +436,7 @@ def dashboard(datos, run):
         semanal = st.radio("Vista del dashboard", ["Diaria", "Semanal"], horizontal=True) == "Semanal"
     with col_info:
         if run:
-            st.caption(f"Modelo activo: **{run['modelo']}** · Horizonte: **{run['horizonte']} días** · Corte: **{run['corte']:%d/%m/%Y}**")
+            st.caption(f"Modelo: **{run['modelo']}** · Horizonte: **{run['horizonte']} días** · Corte: **{run['corte']:%d/%m/%Y}**")
         else:
             st.info("Abre Modelos y pronósticos para generar el primer resultado de esta versión.")
 
@@ -435,10 +453,10 @@ def dashboard(datos, run):
         ),
     )
 
-    lineas = [("Histórico", hist, "#0F172A", "solid")]
+    lineas = [("Histórico", hist, "#1E242B", "solid")]
     if run:
         proy = agrupar(run["futuro"]["Pronóstico"], semanal, datos["promedio"])
-        lineas.append(("Pronóstico", proy, "#0D9488", "dash"))
+        lineas.append(("Pronóstico", proy, "#A85A3A", "dash"))
     st.plotly_chart(grafica(lineas, datos["unidad"]), width="stretch")
     if semanal:
         st.caption(
@@ -486,19 +504,19 @@ def historial(area):
 
 def vista_asistente_pm():
     st.markdown("### Asistente PM")
-    st.caption("Especialista en Scrum, planificación, cronogramas, gestión de riesgos y técnicas de forecasting.")
+    st.caption("Administración de proyectos, marcos ágiles, cronogramas, riesgos y modelos de pronóstico.")
 
     saludo_inicial = {
         "role": "assistant",
         "content": (
-            "¡Hola! Soy tu asistente de **Administración de Proyectos y Forecasting**. "
-            "Puedo ayudarte con Scrum, cronogramas, ruta crítica, riesgos, alcance o modelos de pronóstico "
-            "(media móvil, estacionalidad semanal, Holt amortiguado, MAE, RMSE y WAPE)."
+            "Asistente de **Administración de Proyectos y Forecasting** listo. "
+            "Puedes consultar sobre Scrum, cronogramas, ruta crítica, gestión de riesgos, alcance o técnicas "
+            "como media móvil, estacionalidad semanal, Holt amortiguado y métricas MAE, RMSE y WAPE."
         ),
     }
     mensajes = st.session_state.setdefault("pm_historial", [saludo_inicial])
 
-    _, col_btn = st.columns([7, 1])
+    _, col_btn = st.columns([8, 1])
     with col_btn:
         if st.button("Limpiar", key="pm-limpiar"):
             st.session_state["pm_historial"] = [saludo_inicial]
@@ -506,8 +524,8 @@ def vista_asistente_pm():
 
     if len(mensajes) == 1:
         sugerencias = [
-            "¿Cómo manejo un cambio de alcance a mitad de un Sprint?",
             "¿Cuándo conviene Holt amortiguado frente a estacionalidad semanal?",
+            "¿Cómo manejar un cambio de alcance a mitad de un Sprint?",
             "¿Qué es la ruta crítica y cómo afecta un retraso?",
         ]
         cols = st.columns(len(sugerencias))
@@ -516,25 +534,25 @@ def vista_asistente_pm():
                 st.session_state["pm_prompt_pendiente"] = sug
 
     for m in mensajes:
-        avatar = "🎯" if m["role"] == "assistant" else "👤"
+        avatar = "◆" if m["role"] == "assistant" else "●"
         with st.chat_message(m["role"], avatar=avatar):
             st.markdown(m["content"])
 
-    prompt = st.chat_input("Escribe tu pregunta sobre proyectos o forecasting...")
+    prompt = st.chat_input("Escribe tu consulta...")
     if "pm_prompt_pendiente" in st.session_state and not prompt:
         prompt = st.session_state.pop("pm_prompt_pendiente")
 
     if prompt:
         mensajes.append({"role": "user", "content": prompt})
-        with st.chat_message("user", avatar="👤"):
+        with st.chat_message("user", avatar="●"):
             st.markdown(prompt)
         try:
-            with st.spinner("Analizando consulta..."):
+            with st.spinner("Procesando consulta..."):
                 respuesta = responder_pm(prompt, mensajes[:-1])
         except Exception as e:
-            respuesta = f"Ocurrió un problema al consultar el asistente: {e}"
+            respuesta = f"No se pudo completar la consulta: {e}"
         mensajes.append({"role": "assistant", "content": respuesta})
-        with st.chat_message("assistant", avatar="🎯"):
+        with st.chat_message("assistant", avatar="◆"):
             st.markdown(respuesta)
 
 
@@ -544,8 +562,9 @@ if "cast_local_areas" not in st.session_state:
     st.session_state.cast_local_areas = estado_inicial()
 
 with st.sidebar:
-    st.markdown("## 📈 Cast")
-    st.caption("Analítica de demanda y gestión de proyectos")
+    st.markdown("<div class='pm-eyebrow'>SISTEMA DE ANÁLISIS</div>", unsafe_allow_html=True)
+    st.markdown("## Cast")
+    st.caption("Demanda, pronósticos y gestión de proyectos")
     st.divider()
     espacio = st.selectbox("Espacio de trabajo", AREAS)
     area = st.session_state.cast_local_areas[espacio]
@@ -558,7 +577,7 @@ with st.sidebar:
     st.divider()
     pagina = st.radio("Navegación", PAGINAS)
     st.divider()
-    st.caption("Datos e historial guardados en esta sesión.")
+    st.caption("Sesión local activa · Datos en memoria.")
 
 banner_superior(espacio, pagina)
 

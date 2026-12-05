@@ -2,7 +2,7 @@ from google import genai
 from google.genai import types
 
 GEMINI_API_KEY = "AQ.Ab8RN6IlAbP00naKtgfQSjBW-vEVqBJuOrOhOPGFXoCunlhydw"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 FAQ_PM_Y_FORECASTING = """
 BASE DE CONOCIMIENTO Y BUENAS PRÁCTICAS (ADMINISTRACIÓN DE PROYECTOS Y FORECASTING):
