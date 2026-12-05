@@ -1,7 +1,7 @@
 from google import genai
 from google.genai import types
 
-GEMINI_API_KEY = "TU_NUEVA_API_KEY_AQUI"
+GEMINI_API_KEY = "AQ.Ab8RN6IFdxfRmB9oKZtvkU8K7RQ7qVK4VBltjBZaVuK-Eze1Bg"
 DEFAULT_MODEL = "gemini-flash-latest"
 
 FAQ_PM_Y_FORECASTING = """
