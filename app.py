@@ -10,10 +10,15 @@ import streamlit as st
 
 from asistente_pm import responder_pm
 from db_supabase import (
-    cargar_estado_desde_db,
+    asignar_rol_workspace,
+    cargar_estado_usuario,
+    cerrar_sesion_auth,
+    eliminar_miembro_workspace,
     guardar_dataset_db,
     guardar_pronostico_db,
-    obtener_cliente,
+    iniciar_sesion_email,
+    listar_miembros_workspace,
+    obtener_cliente_autenticado,
     registrar_evento_db,
 )
 from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronosticar
@@ -25,7 +30,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-AREAS = ["Operaciones", "Ventas", "Servicio al Cliente", "Finanzas"]
 PAGINAS = [
     "Dashboard",
     "Fuentes y conjuntos de datos",
@@ -34,7 +38,7 @@ PAGINAS = [
     "Asistente PM",
     "Historial",
 ]
-EJEMPLO = (Path(__file__).parent / "ejemplo_tickets.csv").read_bytes()
+EJEMPLO = (Path(__file__).parent / "ejemplo_tickets.csv").read_bytes() if (Path(__file__).parent / "ejemplo_tickets.csv").exists() else None
 HUECOS = ["Repetir último valor", "Usar cero"]
 
 
@@ -53,7 +57,6 @@ def aplicar_estilos():
                 background-color: #F5F4F0;
             }
 
-            /* Barra lateral sobria */
             section[data-testid="stSidebar"] {
                 background-color: #FCFBF9;
                 border-right: 1px solid #E2DFD7;
@@ -64,7 +67,6 @@ def aplicar_estilos():
                 padding-bottom: 1.5rem;
             }
 
-            /* Tarjetas de indicadores ejecutivos */
             div[data-testid="stMetric"] {
                 background-color: #FCFBF9;
                 border: 1px solid #E2DFD7;
@@ -88,7 +90,6 @@ def aplicar_estilos():
                 font-weight: 600;
             }
 
-            /* Tablas y gráficos con borde fino */
             div[data-testid="stPlotlyChart"],
             div[data-testid="stDataFrame"] {
                 background-color: #FCFBF9;
@@ -97,7 +98,6 @@ def aplicar_estilos():
                 padding: 10px 14px;
             }
 
-            /* Botones primarios en cobre sobrio */
             button[kind="primary"] {
                 background-color: #A85A3A;
                 border: 1px solid #8F4A2E;
@@ -112,7 +112,6 @@ def aplicar_estilos():
                 color: #FFFFFF;
             }
 
-            /* Botones secundarios */
             button[kind="secondary"] {
                 background-color: #FCFBF9;
                 border: 1px solid #D6D1C7;
@@ -125,7 +124,6 @@ def aplicar_estilos():
                 color: #A85A3A;
             }
 
-            /* Encabezado superior editorial */
             .pm-header-bar {
                 display: flex;
                 align-items: center;
@@ -159,7 +157,6 @@ def aplicar_estilos():
                 font-size: 0.82rem;
             }
 
-            /* Barra superior de navegación */
             div[data-testid="stSegmentedControl"] {
                 background-color: #FCFBF9;
                 border: 1px solid #E2DFD7;
@@ -168,7 +165,6 @@ def aplicar_estilos():
                 margin-bottom: 18px;
             }
 
-            /* Mensajes de chat sobrios */
             div[data-testid="stChatMessage"] {
                 background-color: #FCFBF9;
                 border: 1px solid #E2DFD7;
@@ -182,12 +178,12 @@ def aplicar_estilos():
     )
 
 
-def banner_superior(espacio: str, pagina: str):
+def banner_superior(espacio: str, rol: str, pagina: str):
     st.markdown(
         f"""
         <div class="pm-header-bar">
             <div>
-                <span class="pm-eyebrow">{espacio.upper()}</span>
+                <span class="pm-eyebrow">{espacio.upper()} · {rol.upper()}</span>
                 <span class="pm-breadcrumb">/ {pagina}</span>
             </div>
             <div class="pm-meta">Cast · Planificación y Control</div>
@@ -197,12 +193,20 @@ def banner_superior(espacio: str, pagina: str):
     )
 
 
+def puede_editar(area: dict) -> bool:
+    return area.get("role") in ("admin", "editor")
+
+
+def es_admin(area: dict) -> bool:
+    return area.get("role") == "admin"
+
+
 def ahora():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 def registrar(area, tipo, nombre, estado, detalle):
-    client = obtener_cliente()
+    client = obtener_cliente_autenticado()
     evento = registrar_evento_db(client, area["workspace_id"], tipo, nombre, estado, detalle)
     area["eventos"].insert(0, evento)
 
@@ -222,7 +226,7 @@ def guardar_datos(
     col_fecha=None,
     col_valor=None,
 ):
-    client = obtener_cliente()
+    client = obtener_cliente_autenticado()
     datos = guardar_dataset_db(
         client=client,
         workspace_id=area["workspace_id"],
@@ -254,7 +258,7 @@ def guardar_datos(
 
 
 def ejecutar(area, datos, h, modelo):
-    client = obtener_cliente()
+    client = obtener_cliente_autenticado()
     resultado = pronosticar(datos["serie"], h, modelo, datos["huecos"])
     run_guardado = guardar_pronostico_db(client, area["workspace_id"], datos, h, modelo, resultado)
     area["runs"].insert(0, run_guardado)
@@ -271,30 +275,25 @@ def ejecutar(area, datos, h, modelo):
     return run_guardado
 
 
-def estado_inicial():
-    client = obtener_cliente()
-    areas = cargar_estado_desde_db(client)
-    op = areas.get("Operaciones")
-    if op and not op["datasets"]:
-        demo = pd.read_csv(BytesIO(EJEMPLO))
-        serie, errores, validas = limpiar(demo, "Fecha", "Tickets", True, "Punto", True)
-        datos = guardar_datos(
-            op,
-            "Tickets de ejemplo",
-            "CSV simulado",
-            serie,
-            errores,
-            validas,
-            len(demo),
-            False,
-            HUECOS[0],
-            "Tickets",
-            frame_crudo=demo,
-            col_fecha="Fecha",
-            col_valor="Tickets",
-        )
-        ejecutar(op, datos, 14, AUTO)
-    return areas
+def vista_login():
+    _, col_centro, _ = st.columns([1, 1.3, 1])
+    with col_centro:
+        st.markdown("<div class='pm-eyebrow'>CAST · ACCESO SEGURO</div>", unsafe_allow_html=True)
+        st.markdown("## Iniciar sesión")
+        st.caption("Ingresa con tu cuenta de Supabase para acceder a tus espacios y roles asignados.")
+        with st.form("form_login_cast"):
+            email = st.text_input("Correo electrónico", placeholder="usuario@empresa.com")
+            password = st.text_input("Contraseña", type="password", placeholder="••••••••")
+            enviado = st.form_submit_button("Entrar", type="primary", use_container_width=True)
+        if enviado:
+            try:
+                with st.spinner("Autenticando..."):
+                    sesion = iniciar_sesion_email(email, password)
+                st.session_state["auth_session"] = sesion
+                st.session_state.pop("cast_local_areas", None)
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error al iniciar sesión: {e}")
 
 
 def csv(df):
@@ -348,7 +347,13 @@ def vista_datos(area, espacio):
             hide_index=True,
             width="stretch",
         )
-    st.download_button("Descargar plantilla CSV", EJEMPLO, "plantilla_cast.csv", "text/csv")
+    if EJEMPLO is not None:
+        st.download_button("Descargar plantilla CSV", EJEMPLO, "plantilla_cast.csv", "text/csv")
+
+    if not puede_editar(area):
+        st.info(f"Tu rol en **{espacio}** es **{area['role']}** (solo lectura). Solicita rol `editor` o `admin` para importar archivos.")
+        return
+
     archivo = st.file_uploader("Subir archivo local", type=["csv", "xlsx"], key=f"archivo-{espacio}")
     if archivo is None:
         st.caption("Carga un historial con fecha y volumen, o un registro por ticket, lead o pedido.")
@@ -455,14 +460,19 @@ def modelos(area, datos, espacio, vigente):
     a, b = st.columns([1, 2])
     h = a.selectbox("Horizonte en días", HORIZONTES, index=HORIZONTES.index(pref[0]), key=f"h-{ident}")
     modelo = b.selectbox("Modelo", [AUTO] + MODELOS, index=([AUTO] + MODELOS).index(pref[1]), key=f"m-{ident}")
-    if st.button("Generar pronóstico", type="primary"):
-        try:
-            vigente = ejecutar(area, datos, h, modelo)
-            st.session_state["preferencias"][ident] = (h, modelo)
-            st.success(f"Pronóstico guardado en Supabase · {vigente['id']}")
-        except ValueError as e:
-            registrar(area, "Pronóstico", datos["nombre"], "Fallido", str(e))
-            st.error(str(e))
+
+    if puede_editar(area):
+        if st.button("Generar pronóstico", type="primary"):
+            try:
+                vigente = ejecutar(area, datos, h, modelo)
+                st.session_state["preferencias"][ident] = (h, modelo)
+                st.success(f"Pronóstico guardado en Supabase · {vigente['id']}")
+            except ValueError as e:
+                registrar(area, "Pronóstico", datos["nombre"], "Fallido", str(e))
+                st.error(str(e))
+    else:
+        st.caption(f"Modo lectura ({area['role']}): puedes consultar resultados guardados, pero no ejecutar nuevas corridas.")
+
     if vigente:
         st.caption(f"Resultado guardado · {vigente['modelo']} · {vigente['horizonte']} días · {vigente['fecha']}")
         st.dataframe(vigente["metricas"], hide_index=True, width="stretch")
@@ -504,19 +514,19 @@ def dashboard(datos, run):
 
     hist = agrupar(datos["serie"], semanal, datos["promedio"])
     a, b, c = st.columns(3)
-    a.metric("Último día observado", f"{datos['serie'].dropna().iloc[-1]:,.2f}")
+    a.metric("Último día observado", f"{datos['serie'].dropna().iloc[-1]:,.2f}" if not datos["serie"].dropna().empty else "Sin datos")
     b.metric("Días con datos", f"{datos['serie'].count():,}")
     c.metric(
         "Demanda prevista" if not datos["promedio"] else "Promedio previsto",
         (
             f"{(run['futuro']['Pronóstico'].mean() if datos['promedio'] else run['futuro']['Pronóstico'].sum()):,.1f}"
-            if run
+            if run and not run["futuro"].empty
             else "Pendiente"
         ),
     )
 
     lineas = [("Histórico", hist, "#1E242B", "solid")]
-    if run:
+    if run and not run["futuro"].empty:
         proy = agrupar(run["futuro"]["Pronóstico"], semanal, datos["promedio"])
         lineas.append(("Pronóstico", proy, "#A85A3A", "dash"))
     st.plotly_chart(grafica(lineas, datos["unidad"]), width="stretch")
@@ -525,7 +535,7 @@ def dashboard(datos, run):
             "Semana de lunes a domingo. Histórico y pronóstico se agrupan por separado e incluyen solo los días que "
             "corresponden a cada tramo."
         )
-    if run:
+    if run and not run["futuro"].empty:
         with st.expander("Ver valores del pronóstico"):
             resultados(run)
 
@@ -562,6 +572,37 @@ def historial(area):
         c.metric("WAPE observado", f"{100 * error.sum() / total:.1f} %" if total else "Sin volumen")
         st.dataframe(comp.reset_index(), hide_index=True, width="stretch")
     resultados(run)
+
+
+def panel_admin_miembros(area, espacio):
+    st.markdown("### Gestión de roles del espacio")
+    st.caption(f"Asigna o actualiza roles (`admin`, `editor`, `viewer`) para **{espacio}** usando el UUID del usuario en Supabase Auth.")
+    client = obtener_cliente_autenticado()
+    with st.form(f"form_rol_{espacio}"):
+        c1, c2, c3 = st.columns([3, 1.5, 1])
+        uid_input = c1.text_input("User UID (Supabase Auth)", placeholder="00000000-0000-0000-0000-000000000000")
+        rol_input = c2.selectbox("Rol", ["viewer", "editor", "admin"])
+        guardar_rol = c3.form_submit_button("Guardar rol", type="primary", use_container_width=True)
+    if guardar_rol:
+        try:
+            asignar_rol_workspace(client, area["workspace_id"], uid_input, rol_input)
+            st.success("Rol actualizado en Supabase.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"No se pudo guardar el rol: {e}")
+
+    miembros = listar_miembros_workspace(client, area["workspace_id"])
+    if miembros:
+        st.dataframe(pd.DataFrame(miembros), hide_index=True, width="stretch")
+        ids_map = {f"{m['user_id']} ({m['role']})": m["member_id"] for m in miembros}
+        elegido_m = st.selectbox("Quitar acceso a miembro", list(ids_map.keys()), key=f"del_m_{espacio}")
+        if st.button("Eliminar miembro", key=f"btn_del_m_{espacio}"):
+            try:
+                eliminar_miembro_workspace(client, ids_map[elegido_m])
+                st.success("Miembro eliminado del espacio.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"No se pudo eliminar: {e}")
 
 
 def vista_asistente_pm():
@@ -619,24 +660,47 @@ def vista_asistente_pm():
 
 aplicar_estilos()
 
+if not st.session_state.get("auth_session"):
+    vista_login()
+    st.stop()
+
+sesion_usuario = st.session_state["auth_session"]
+cliente_auth = obtener_cliente_autenticado(
+    sesion_usuario.get("access_token"),
+    sesion_usuario.get("refresh_token"),
+)
+
 if "cast_local_areas" not in st.session_state:
-    st.session_state.cast_local_areas = estado_inicial()
+    with st.spinner("Cargando espacios, datos y permisos..."):
+        st.session_state.cast_local_areas = cargar_estado_usuario(cliente_auth, sesion_usuario["user_id"])
+
+areas_disponibles = list(st.session_state.cast_local_areas.keys())
 
 with st.sidebar:
     st.markdown("<div class='pm-eyebrow'>SISTEMA DE ANÁLISIS</div>", unsafe_allow_html=True)
     st.markdown("## Cast")
-    st.caption("Demanda, pronósticos y gestión de proyectos")
+    st.caption(f"Sesión: {sesion_usuario.get('email', '')}")
+    if st.button("Cerrar sesión", key="btn_logout", use_container_width=True):
+        cerrar_sesion_auth()
+        st.rerun()
     st.divider()
-    espacio = st.selectbox("Espacio de trabajo", AREAS)
+
+    if not areas_disponibles:
+        st.warning("No tienes espacios asignados en `workspace_members`.")
+        st.stop()
+
+    espacio = st.selectbox("Espacio de trabajo", areas_disponibles)
     area = st.session_state.cast_local_areas[espacio]
+    st.caption(f"Rol activo: **{area.get('role', 'viewer')}**")
+
     ds_key = f"conjunto-{espacio}"
     activar = st.session_state.pop(f"activar-{espacio}", None)
     if activar:
         st.session_state[ds_key] = activar
     nombres = list(area["datasets"])
-    nombre = st.selectbox("Conjunto activo", nombres, key=ds_key, placeholder="Carga un archivo", disabled=not nombres)
+    nombre = st.selectbox("Conjunto activo", nombres, key=ds_key, placeholder="Sin conjuntos", disabled=not nombres)
     st.divider()
-    st.caption("Conectado a Supabase PostgreSQL.")
+    st.caption("Supabase Auth + RLS por rol.")
 
 pagina_seleccionada = st.segmented_control(
     "Sección",
@@ -647,7 +711,7 @@ pagina_seleccionada = st.segmented_control(
 )
 pagina = pagina_seleccionada or PAGINAS[0]
 
-banner_superior(espacio, pagina)
+banner_superior(espacio, area.get("role", "viewer"), pagina)
 
 if aviso := st.session_state.pop(f"aviso-{espacio}", None):
     st.success(aviso)
@@ -655,13 +719,19 @@ if aviso := st.session_state.pop(f"aviso-{espacio}", None):
 datos = area["datasets"].get(nombre)
 if pagina == PAGINAS[1]:
     vista_datos(area, espacio)
+    if es_admin(area):
+        st.divider()
+        panel_admin_miembros(area, espacio)
 elif pagina == "Asistente PM":
     vista_asistente_pm()
 elif pagina == PAGINAS[5]:
     historial(area)
 elif datos is None:
     st.subheader(pagina)
-    st.info("Este espacio está vacío. En Fuentes y conjuntos de datos puedes importar tu primer CSV o Excel.")
+    st.info("Este espacio no tiene conjuntos cargados todavía.")
+    if es_admin(area):
+        st.divider()
+        panel_admin_miembros(area, espacio)
 else:
     vigente = next((r for r in area["runs"] if r["dataset"] == nombre and r["version"] == datos["version"]), None)
     if pagina == PAGINAS[0]:

@@ -8,10 +8,10 @@ import streamlit as st
 from supabase import Client, create_client
 
 AREAS_DEFAULT = ["Operaciones", "Ventas", "Servicio al Cliente", "Finanzas"]
+ROLES_VALIDOS = ("admin", "editor", "viewer")
 
 
-@st.cache_resource
-def obtener_cliente() -> Client:
+def _obtener_credenciales() -> tuple[str, str]:
     url = ""
     key = ""
     try:
@@ -23,7 +23,55 @@ def obtener_cliente() -> Client:
     key = (key or os.getenv("SUPABASE_KEY", "")).strip()
     if not url or not key:
         raise RuntimeError("Faltan SUPABASE_URL o SUPABASE_KEY en st.secrets o variables de entorno.")
+    return url, key
+
+
+@st.cache_resource
+def obtener_cliente_base() -> Client:
+    url, key = _obtener_credenciales()
     return create_client(url, key)
+
+
+def obtener_cliente_autenticado(access_token: str | None = None, refresh_token: str | None = None) -> Client:
+    url, key = _obtener_credenciales()
+    cliente = create_client(url, key)
+    token = access_token
+    ref = refresh_token
+    if not token and "auth_session" in st.session_state and st.session_state["auth_session"]:
+        token = st.session_state["auth_session"].get("access_token")
+        ref = st.session_state["auth_session"].get("refresh_token")
+    if token:
+        try:
+            cliente.auth.set_session(token, ref or "")
+        except Exception:
+            pass
+        cliente.postgrest.auth(token)
+    return cliente
+
+
+def iniciar_sesion_email(email: str, password: str) -> dict:
+    cliente = obtener_cliente_base()
+    resp = cliente.auth.sign_in_with_password({"email": email.strip(), "password": password})
+    if not resp.session or not resp.user:
+        raise ValueError("No se pudo iniciar sesión. Verifica tu correo y contraseña.")
+    return {
+        "access_token": resp.session.access_token,
+        "refresh_token": resp.session.refresh_token,
+        "user_id": str(resp.user.id),
+        "email": resp.user.email or email.strip(),
+    }
+
+
+def cerrar_sesion_auth():
+    try:
+        token = (st.session_state.get("auth_session") or {}).get("access_token")
+        if token:
+            c = obtener_cliente_autenticado(token, (st.session_state.get("auth_session") or {}).get("refresh_token"))
+            c.auth.sign_out()
+    except Exception:
+        pass
+    for k in ["auth_session", "cast_local_areas", "preferencias"]:
+        st.session_state.pop(k, None)
 
 
 def _utc_str(dt=None) -> str:
@@ -42,21 +90,9 @@ def _inferir_tipo_fuente(fuente: str) -> str:
         return "csv"
     if "api" in baja or "http" in baja:
         return "api"
-    if "simulado" in baja or "ejemplo" in baja:
+    if "simulado" in baja or "ejemplo" in baja or "dummy" in baja:
         return "simulado"
     return "otro"
-
-
-def asegurar_workspaces(client: Client, areas=AREAS_DEFAULT) -> dict[str, str]:
-    res = client.table("workspaces").select("workspace_id, name").execute()
-    mapa = {row["name"]: row["workspace_id"] for row in (res.data or [])}
-    for nombre in areas:
-        if nombre not in mapa:
-            slug = nombre.lower().replace(" ", "-")
-            ins = client.table("workspaces").insert({"name": nombre, "slug": slug}).execute()
-            if ins.data:
-                mapa[nombre] = ins.data[0]["workspace_id"]
-    return mapa
 
 
 def obtener_o_crear_fuente(client: Client, workspace_id: str, nombre_fuente: str) -> str:
@@ -166,7 +202,6 @@ def guardar_dataset_db(
     )
     dataset_id = ds_ins.data[0]["dataset_id"]
 
-    # 1. Serie temporal diaria agregada
     if not serie.empty:
         obs_rows = [
             {
@@ -180,7 +215,6 @@ def guardar_dataset_db(
         for i in range(0, len(obs_rows), 500):
             client.table("time_series_observations").insert(obs_rows[i : i + 500]).execute()
 
-    # 2. Incidencias de calidad
     if errores is not None and not errores.empty:
         issue_rows = [
             {
@@ -193,7 +227,6 @@ def guardar_dataset_db(
         for i in range(0, len(issue_rows), 500):
             client.table("data_quality_issues").insert(issue_rows[i : i + 500]).execute()
 
-    # 3. Registros crudos y procesados
     if frame_crudo is not None and not frame_crudo.empty:
         raw_rows = []
         for idx, row in frame_crudo.iterrows():
@@ -365,12 +398,65 @@ def guardar_pronostico_db(
     return run_enriquecido
 
 
-def cargar_estado_desde_db(client: Client) -> dict:
-    ws_map = asegurar_workspaces(client)
-    estado = {
-        nombre: {"workspace_id": wid, "datasets": {}, "eventos": [], "runs": []}
-        for nombre, wid in ws_map.items()
-    }
+def listar_miembros_workspace(client: Client, workspace_id: str) -> list[dict]:
+    res = (
+        client.table("workspace_members")
+        .select("member_id, user_id, role, created_at")
+        .eq("workspace_id", workspace_id)
+        .order("created_at", desc=False)
+        .execute()
+    )
+    return res.data or []
+
+
+def asignar_rol_workspace(client: Client, workspace_id: str, user_id: str, role: str) -> None:
+    if role not in ROLES_VALIDOS:
+        raise ValueError(f"Rol no válido: {role}")
+    client.table("workspace_members").upsert(
+        {"workspace_id": workspace_id, "user_id": user_id.strip(), "role": role},
+        on_conflict="workspace_id,user_id",
+    ).execute()
+
+
+def eliminar_miembro_workspace(client: Client, member_id: str) -> None:
+    client.table("workspace_members").delete().eq("member_id", member_id).execute()
+
+
+def cargar_estado_usuario(client: Client, user_id: str) -> dict:
+    ws_res = client.table("workspaces").select("workspace_id, name").order("name", desc=False).execute()
+    ws_rows = ws_res.data or []
+
+    mem_res = (
+        client.table("workspace_members")
+        .select("workspace_id, role")
+        .eq("user_id", user_id)
+        .execute()
+    )
+    rol_por_ws = {m["workspace_id"]: m["role"] for m in (mem_res.data or [])}
+
+    # Orden preferido de áreas
+    orden_areas = {nombre: idx for idx, nombre in enumerate(AREAS_DEFAULT)}
+    ws_rows.sort(key=lambda r: (orden_areas.get(r["name"], 99), r["name"]))
+
+    estado: dict[str, dict] = {}
+    ws_id_to_name: dict[str, str] = {}
+    for w in ws_rows:
+        wid = w["workspace_id"]
+        wname = w["name"]
+        rol = rol_por_ws.get(wid)
+        if not rol:
+            continue
+        ws_id_to_name[wid] = wname
+        estado[wname] = {
+            "workspace_id": wid,
+            "role": rol,
+            "datasets": {},
+            "eventos": [],
+            "runs": [],
+        }
+
+    if not estado:
+        return estado
 
     ds_res = client.table("datasets").select("*").order("version", desc=False).execute()
     datasets_rows = ds_res.data or []
@@ -389,7 +475,6 @@ def cargar_estado_desde_db(client: Client) -> dict:
     for q in iss_res.data or []:
         iss_by_ds.setdefault(q["dataset_id"], []).append(q)
 
-    ws_id_to_name = {v: k for k, v in ws_map.items()}
     for d in datasets_rows:
         ws_name = ws_id_to_name.get(d["workspace_id"])
         if not ws_name:
