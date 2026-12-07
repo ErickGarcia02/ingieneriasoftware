@@ -7,6 +7,14 @@ import pandas as pd
 import streamlit as st
 from supabase import Client, create_client
 
+from alertas import (
+    TIPOS_METRICA_ALERTA,
+    construir_html_alerta,
+    enviar_correo_alerta,
+    evaluar_regla_sobre_corrida,
+)
+from motor import HORIZONTES, MODELOS, pronosticar
+
 AREAS_DEFAULT = ["Operaciones", "Ventas", "Servicio al Cliente", "Finanzas"]
 ROLES_VALIDOS = ("admin", "editor", "viewer")
 
@@ -62,6 +70,29 @@ def iniciar_sesion_email(email: str, password: str) -> dict:
     }
 
 
+def registrar_usuario_email(email: str, password: str) -> dict:
+    limpio = (email or "").strip()
+    if not limpio or "@" not in limpio:
+        raise ValueError("Ingresa un correo electrónico válido.")
+    if len(password or "") < 6:
+        raise ValueError("La contraseña debe tener al menos 6 caracteres.")
+    cliente = obtener_cliente_base()
+    resp = cliente.auth.sign_up({"email": limpio, "password": password})
+    if not resp.user:
+        raise ValueError("No fue posible registrar la cuenta.")
+    if resp.session:
+        return {
+            "requiere_confirmacion": False,
+            "session": {
+                "access_token": resp.session.access_token,
+                "refresh_token": resp.session.refresh_token,
+                "user_id": str(resp.user.id),
+                "email": resp.user.email or limpio,
+            },
+        }
+    return {"requiere_confirmacion": True, "session": None}
+
+
 def cerrar_sesion_auth():
     try:
         token = (st.session_state.get("auth_session") or {}).get("access_token")
@@ -90,7 +121,7 @@ def _inferir_tipo_fuente(fuente: str) -> str:
         return "xlsx"
     if baja.endswith(".csv"):
         return "csv"
-    if "api" in baja or "http" in baja:
+    if "api" in baja or "http" in baja or "sync" in baja:
         return "api"
     if "simulado" in baja or "ejemplo" in baja or "dummy" in baja:
         return "simulado"
@@ -301,11 +332,12 @@ def guardar_dataset_db(
 def guardar_pronostico_db(
     client: Client,
     workspace_id: str,
+    workspace_name: str,
     datos: dict,
     h: int,
     seleccion: str,
     resultado: dict,
-) -> dict:
+) -> tuple[dict, list[dict]]:
     dataset_id = datos["dataset_id"]
     run_id = uuid4().hex[:8]
 
@@ -397,18 +429,39 @@ def guardar_pronostico_db(
         corte=datos["serie"].index[-1],
         promedio=datos["promedio"],
     )
-    return run_enriquecido
 
-
-def listar_miembros_workspace(client: Client, workspace_id: str) -> list[dict]:
-    res = (
-        client.table("workspace_members")
-        .select("member_id, user_id, role, created_at")
-        .eq("workspace_id", workspace_id)
-        .order("created_at", desc=False)
-        .execute()
+    alertas_disparadas = evaluar_y_despachar_alertas_db(
+        client=client,
+        workspace_id=workspace_id,
+        workspace_name=workspace_name,
+        datos=datos,
+        run=run_enriquecido,
     )
-    return res.data or []
+    return run_enriquecido, alertas_disparadas
+
+
+# ============================================================================
+# GESTIÓN DE ROLES CON CORREO ELECTRÓNICO
+# ============================================================================
+def listar_miembros_workspace(client: Client, workspace_id: str) -> list[dict]:
+    try:
+        resp = client.rpc(
+            "list_workspace_members_with_email",
+            {"p_workspace_id": workspace_id},
+        ).execute()
+        return resp.data or []
+    except Exception:
+        res = (
+            client.table("workspace_members")
+            .select("member_id, user_id, role, created_at")
+            .eq("workspace_id", workspace_id)
+            .order("created_at", desc=False)
+            .execute()
+        )
+        filas = res.data or []
+        for f in filas:
+            f.setdefault("email", f.get("user_id", ""))
+        return filas
 
 
 def asignar_rol_por_email_workspace(client: Client, workspace_id: str, email: str, role: str) -> str:
@@ -432,8 +485,180 @@ def eliminar_miembro_workspace(client: Client, member_id: str) -> None:
     client.table("workspace_members").delete().eq("member_id", member_id).execute()
 
 
+# ============================================================================
+# GESTIÓN DE ALERTAS POR CORREO
+# ============================================================================
+def listar_reglas_alerta_db(client: Client, workspace_id: str) -> list[dict]:
+    try:
+        res = (
+            client.table("alert_rules")
+            .select("*")
+            .eq("workspace_id", workspace_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        return []
+
+
+def listar_historial_alertas_db(client: Client, workspace_id: str) -> list[dict]:
+    try:
+        res = (
+            client.table("alert_logs")
+            .select("*")
+            .eq("workspace_id", workspace_id)
+            .order("created_at", desc=True)
+            .limit(50)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        return []
+
+
+def crear_regla_alerta_db(
+    client: Client,
+    workspace_id: str,
+    dataset_name: str,
+    rule_name: str,
+    metric_type: str,
+    threshold: float,
+    recipients: list[str],
+) -> dict:
+    limpios = [r.strip() for r in recipients if r and "@" in r]
+    if not limpios:
+        raise ValueError("Agrega al menos un correo destinatario válido.")
+    ins = (
+        client.table("alert_rules")
+        .insert(
+            {
+                "workspace_id": workspace_id,
+                "dataset_name": dataset_name,
+                "rule_name": rule_name.strip(),
+                "metric_type": metric_type,
+                "threshold": float(threshold),
+                "recipients": limpios,
+                "is_active": True,
+            }
+        )
+        .execute()
+    )
+    return ins.data[0]
+
+
+def cambiar_estado_regla_db(client: Client, rule_id: str, activa: bool) -> None:
+    client.table("alert_rules").update({"is_active": activa}).eq("rule_id", rule_id).execute()
+
+
+def eliminar_regla_alerta_db(client: Client, rule_id: str) -> None:
+    client.table("alert_rules").delete().eq("rule_id", rule_id).execute()
+
+
+def disparar_notificacion_regla_db(
+    client: Client,
+    workspace_id: str,
+    workspace_name: str,
+    regla: dict,
+    datos: dict,
+    run: dict,
+    valor_observado: float,
+    es_prueba: bool = False,
+) -> dict:
+    unidad = "%" if regla["metric_type"] == "wape_validacion_mayor_a" else datos["unidad"]
+    prefijo = "[PRUEBA] " if es_prueba else ""
+    asunto = f"{prefijo}Cast Alerta · {regla['rule_name']} ({workspace_name})"
+    condicion_txt = f"{TIPOS_METRICA_ALERTA.get(regla['metric_type'], regla['metric_type'])} {regla['threshold']:,.2f}"
+
+    html = construir_html_alerta(
+        workspace=workspace_name,
+        dataset=datos["nombre"],
+        regla_nombre=regla["rule_name"],
+        condicion_texto=condicion_txt,
+        valor_observado=valor_observado,
+        umbral=float(regla["threshold"]),
+        unidad=unidad,
+        modelo=run["modelo"],
+        horizonte=int(run["horizonte"]),
+    )
+
+    estado_envio, detalle_envio = enviar_correo_alerta(regla.get("recipients") or [], asunto, html)
+
+    log_payload = {
+        "workspace_id": workspace_id,
+        "rule_id": regla["rule_id"],
+        "dataset_name": datos["nombre"],
+        "subject": asunto,
+        "recipients": regla.get("recipients") or [],
+        "observed_value": float(valor_observado),
+        "threshold": float(regla["threshold"]),
+        "delivery_status": estado_envio,
+        "detail": detalle_envio,
+    }
+    ins = client.table("alert_logs").insert(log_payload).execute()
+    if not es_prueba:
+        client.table("alert_rules").update(
+            {"last_triggered_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("rule_id", regla["rule_id"]).execute()
+    return ins.data[0] if ins.data else log_payload
+
+
+def evaluar_y_despachar_alertas_db(
+    client: Client,
+    workspace_id: str,
+    workspace_name: str,
+    datos: dict,
+    run: dict,
+) -> list[dict]:
+    reglas = listar_reglas_alerta_db(client, workspace_id)
+    disparadas = []
+    for r in reglas:
+        if not r.get("is_active") or r.get("dataset_name") != datos["nombre"]:
+            continue
+        cumple, val_obs = evaluar_regla_sobre_corrida(r, run)
+        if cumple:
+            reg_log = disparar_notificacion_regla_db(
+                client=client,
+                workspace_id=workspace_id,
+                workspace_name=workspace_name,
+                regla=r,
+                datos=datos,
+                run=run,
+                valor_observado=val_obs,
+                es_prueba=False,
+            )
+            disparadas.append(reg_log)
+    return disparadas
+
+
+# ============================================================================
+# CARGA COMPLETA CON RECONSTRUCCIÓN DE VALIDACIÓN HISTÓRICA
+# ============================================================================
+def _reconstruir_validacion_si_aplica(
+    serie: pd.Series,
+    huecos: str,
+    horizonte: int,
+    modelo_usado: str,
+) -> tuple[pd.DataFrame | None, pd.DataFrame, int, list[str]]:
+    """Recalcula las métricas comparativas de los 4 modelos y la serie de validación al recargar."""
+    if serie is None or len(serie) < 14 or serie.count() < 10:
+        return None, pd.DataFrame(columns=["Fecha", "Real", "Pronóstico"]), 1, []
+    if horizonte not in HORIZONTES or modelo_usado not in MODELOS:
+        return None, pd.DataFrame(columns=["Fecha", "Real", "Pronóstico"]), 1, []
+    try:
+        recalc = pronosticar(serie, int(horizonte), modelo_usado, huecos)
+        return (
+            recalc["metricas"],
+            recalc["validacion"],
+            int(recalc["ancho"]),
+            list(recalc.get("fallos") or []),
+        )
+    except Exception:
+        return None, pd.DataFrame(columns=["Fecha", "Real", "Pronóstico"]), 1, []
+
+
 def cargar_estado_usuario(client: Client, user_id: str) -> dict:
-    ws_res = client.table("workspaces").select("workspace_id, name").order("name", desc=False).execute()
+    ws_res = client.table("workspaces").select("workspace_id, name, description").order("name", desc=False).execute()
     ws_rows = ws_res.data or []
 
     mem_res = (
@@ -458,10 +683,14 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
         ws_id_to_name[wid] = wname
         estado[wname] = {
             "workspace_id": wid,
+            "description": w.get("description") or "",
             "role": rol,
             "datasets": {},
+            "dataset_versions": {},
             "eventos": [],
             "runs": [],
+            "alert_rules": [],
+            "alert_logs": [],
         }
 
     if not estado:
@@ -474,15 +703,29 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
     src_res = client.table("data_sources").select("source_id, name").execute()
     src_by_id = {s["source_id"]: s["name"] for s in (src_res.data or [])}
 
-    obs_res = client.table("time_series_observations").select("*").order("period_start", desc=False).execute()
+    obs_res = (
+        client.table("time_series_observations")
+        .select("*")
+        .order("period_start", desc=False)
+        .limit(20000)
+        .execute()
+    )
     obs_by_ds: dict[str, list] = {}
     for o in obs_res.data or []:
         obs_by_ds.setdefault(o["dataset_id"], []).append(o)
 
-    iss_res = client.table("data_quality_issues").select("*").order("row_number", desc=False).execute()
+    iss_res = (
+        client.table("data_quality_issues")
+        .select("*")
+        .order("row_number", desc=False)
+        .limit(5000)
+        .execute()
+    )
     iss_by_ds: dict[str, list] = {}
     for q in iss_res.data or []:
         iss_by_ds.setdefault(q["dataset_id"], []).append(q)
+
+    series_por_dataset_id: dict[str, pd.Series] = {}
 
     for d in datasets_rows:
         ws_name = ws_id_to_name.get(d["workspace_id"])
@@ -497,6 +740,8 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
         else:
             serie = pd.Series(dtype=float, name="Volumen", index=pd.DatetimeIndex([], name="Fecha"))
 
+        series_por_dataset_id[did] = serie
+
         iss_list = iss_by_ds.get(did, [])
         errores = (
             pd.DataFrame([{"Registro": x["row_number"], "Motivo": x["reason"]} for x in iss_list])
@@ -505,7 +750,7 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
         )
 
         fuente_nombre = src_by_id.get(d.get("source_id"), "Supabase")
-        estado[ws_name]["datasets"][d["name"]] = {
+        ficha_ds = {
             "dataset_id": did,
             "nombre": d["name"],
             "fuente": fuente_nombre,
@@ -518,12 +763,22 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
             "unidad": d["unit"],
             "version": d["version"],
         }
+        estado[ws_name]["datasets"][d["name"]] = ficha_ds
+        estado[ws_name]["dataset_versions"][(d["name"], d["version"])] = ficha_ds
 
     runs_res = client.table("forecast_runs").select("*").order("created_at", desc=True).execute()
-    fvals_res = client.table("forecast_values").select("*").order("forecast_date", desc=False).execute()
+    fvals_res = (
+        client.table("forecast_values")
+        .select("*")
+        .order("forecast_date", desc=False)
+        .limit(20000)
+        .execute()
+    )
     fvals_by_run: dict[str, list] = {}
     for fv in fvals_res.data or []:
         fvals_by_run.setdefault(fv["forecast_id"], []).append(fv)
+
+    cache_validacion: dict[tuple[str, int, str], tuple] = {}
 
     for r in runs_res.data or []:
         d = ds_by_id.get(r["dataset_id"])
@@ -550,16 +805,30 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
         else:
             futuro_df = pd.DataFrame(columns=["Pronóstico", "Inferior", "Superior"])
 
-        metricas_df = pd.DataFrame(
-            [
-                {
-                    "Modelo": r["model_used"],
-                    "MAE": r["mae"],
-                    "WAPE (%)": r["wape"],
-                    "RMSE": r["rmse"],
-                }
-            ]
-        )
+        # Reconstruir tabla comparativa de modelos y serie de validación histórica
+        clave_val = (d["dataset_id"], int(r["horizon_days"]), r["model_used"])
+        if clave_val not in cache_validacion:
+            cache_validacion[clave_val] = _reconstruir_validacion_si_aplica(
+                serie=series_por_dataset_id.get(d["dataset_id"]),
+                huecos=d["gap_strategy"],
+                horizonte=int(r["horizon_days"]),
+                modelo_usado=r["model_used"],
+            )
+        metricas_recalc, validacion_df, ancho_recalc, fallos_recalc = cache_validacion[clave_val]
+
+        if metricas_recalc is not None and not metricas_recalc.empty:
+            metricas_df = metricas_recalc
+        else:
+            metricas_df = pd.DataFrame(
+                [
+                    {
+                        "Modelo": r["model_used"],
+                        "MAE": r["mae"],
+                        "WAPE (%)": r["wape"],
+                        "RMSE": r["rmse"],
+                    }
+                ]
+            )
 
         dt_obj = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
         estado[ws_name]["runs"].append(
@@ -576,13 +845,13 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
                 "promedio": bool(d["is_average"]),
                 "futuro": futuro_df,
                 "metricas": metricas_df,
-                "validacion": pd.DataFrame(columns=["Fecha", "Real", "Pronóstico"]),
-                "ancho": r.get("validation_window_days") or 1,
-                "fallos": r.get("failed_models") or [],
+                "validacion": validacion_df,
+                "ancho": r.get("validation_window_days") or ancho_recalc,
+                "fallos": r.get("failed_models") or fallos_recalc,
             }
         )
 
-    logs_res = client.table("pipeline_logs").select("*").order("created_at", desc=True).execute()
+    logs_res = client.table("pipeline_logs").select("*").order("created_at", desc=True).limit(200).execute()
     for lg in logs_res.data or []:
         ws_name = ws_id_to_name.get(lg["workspace_id"])
         if not ws_name:
@@ -597,5 +866,10 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
                 "Detalle": lg.get("detail") or "",
             }
         )
+
+    for ws_name, ficha_ws in estado.items():
+        wid = ficha_ws["workspace_id"]
+        ficha_ws["alert_rules"] = listar_reglas_alerta_db(client, wid)
+        ficha_ws["alert_logs"] = listar_historial_alertas_db(client, wid)
 
     return estado
