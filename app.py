@@ -10,7 +10,7 @@ import streamlit as st
 
 from asistente_pm import responder_pm
 from db_supabase import (
-    asignar_rol_workspace,
+    asignar_rol_por_email_workspace,
     cargar_estado_usuario,
     cerrar_sesion_auth,
     eliminar_miembro_workspace,
@@ -38,7 +38,8 @@ PAGINAS = [
     "Asistente PM",
     "Historial",
 ]
-EJEMPLO = (Path(__file__).parent / "ejemplo_tickets.csv").read_bytes() if (Path(__file__).parent / "ejemplo_tickets.csv").exists() else None
+_RUTA_EJEMPLO = Path(__file__).parent / "ejemplo_tickets.csv"
+EJEMPLO = _RUTA_EJEMPLO.read_bytes() if _RUTA_EJEMPLO.exists() else None
 HUECOS = ["Repetir último valor", "Usar cero"]
 
 
@@ -351,7 +352,10 @@ def vista_datos(area, espacio):
         st.download_button("Descargar plantilla CSV", EJEMPLO, "plantilla_cast.csv", "text/csv")
 
     if not puede_editar(area):
-        st.info(f"Tu rol en **{espacio}** es **{area['role']}** (solo lectura). Solicita rol `editor` o `admin` para importar archivos.")
+        st.info(
+            f"Tu rol en **{espacio}** es **{area['role']}** (solo lectura). "
+            "Solicita rol `editor` o `admin` para importar archivos."
+        )
         return
 
     archivo = st.file_uploader("Subir archivo local", type=["csv", "xlsx"], key=f"archivo-{espacio}")
@@ -471,7 +475,9 @@ def modelos(area, datos, espacio, vigente):
                 registrar(area, "Pronóstico", datos["nombre"], "Fallido", str(e))
                 st.error(str(e))
     else:
-        st.caption(f"Modo lectura ({area['role']}): puedes consultar resultados guardados, pero no ejecutar nuevas corridas.")
+        st.caption(
+            f"Modo lectura ({area['role']}): puedes consultar resultados guardados, pero no ejecutar nuevas corridas."
+        )
 
     if vigente:
         st.caption(f"Resultado guardado · {vigente['modelo']} · {vigente['horizonte']} días · {vigente['fecha']}")
@@ -508,13 +514,18 @@ def dashboard(datos, run):
         semanal = st.radio("Vista del dashboard", ["Diaria", "Semanal"], horizontal=True) == "Semanal"
     with col_info:
         if run:
-            st.caption(f"Modelo: **{run['modelo']}** · Horizonte: **{run['horizonte']} días** · Corte: **{run['corte']:%d/%m/%Y}**")
+            st.caption(
+                f"Modelo: **{run['modelo']}** · Horizonte: **{run['horizonte']} días** · Corte: **{run['corte']:%d/%m/%Y}**"
+            )
         else:
             st.info("Abre Modelos y pronósticos para generar el primer resultado de esta versión.")
 
     hist = agrupar(datos["serie"], semanal, datos["promedio"])
     a, b, c = st.columns(3)
-    a.metric("Último día observado", f"{datos['serie'].dropna().iloc[-1]:,.2f}" if not datos["serie"].dropna().empty else "Sin datos")
+    a.metric(
+        "Último día observado",
+        f"{datos['serie'].dropna().iloc[-1]:,.2f}" if not datos["serie"].dropna().empty else "Sin datos",
+    )
     b.metric("Días con datos", f"{datos['serie'].count():,}")
     c.metric(
         "Demanda prevista" if not datos["promedio"] else "Promedio previsto",
@@ -576,17 +587,20 @@ def historial(area):
 
 def panel_admin_miembros(area, espacio):
     st.markdown("### Gestión de roles del espacio")
-    st.caption(f"Asigna o actualiza roles (`admin`, `editor`, `viewer`) para **{espacio}** usando el UUID del usuario en Supabase Auth.")
+    st.caption(
+        f"Asigna o actualiza roles (`admin`, `editor`, `viewer`) para **{espacio}** "
+        "usando el correo electrónico del usuario registrado en Supabase."
+    )
     client = obtener_cliente_autenticado()
     with st.form(f"form_rol_{espacio}"):
         c1, c2, c3 = st.columns([3, 1.5, 1])
-        uid_input = c1.text_input("User UID (Supabase Auth)", placeholder="00000000-0000-0000-0000-000000000000")
+        email_input = c1.text_input("Correo electrónico", placeholder="companero@empresa.com")
         rol_input = c2.selectbox("Rol", ["viewer", "editor", "admin"])
         guardar_rol = c3.form_submit_button("Guardar rol", type="primary", use_container_width=True)
     if guardar_rol:
         try:
-            asignar_rol_workspace(client, area["workspace_id"], uid_input, rol_input)
-            st.success("Rol actualizado en Supabase.")
+            uid_asignado = asignar_rol_por_email_workspace(client, area["workspace_id"], email_input, rol_input)
+            st.success(f"Rol `{rol_input}` asignado a `{email_input.strip()}` (UID: {uid_asignado}).")
             st.rerun()
         except Exception as e:
             st.error(f"No se pudo guardar el rol: {e}")

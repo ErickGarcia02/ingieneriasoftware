@@ -66,7 +66,9 @@ def cerrar_sesion_auth():
     try:
         token = (st.session_state.get("auth_session") or {}).get("access_token")
         if token:
-            c = obtener_cliente_autenticado(token, (st.session_state.get("auth_session") or {}).get("refresh_token"))
+            c = obtener_cliente_autenticado(
+                token, (st.session_state.get("auth_session") or {}).get("refresh_token")
+            )
             c.auth.sign_out()
     except Exception:
         pass
@@ -409,13 +411,21 @@ def listar_miembros_workspace(client: Client, workspace_id: str) -> list[dict]:
     return res.data or []
 
 
-def asignar_rol_workspace(client: Client, workspace_id: str, user_id: str, role: str) -> None:
+def asignar_rol_por_email_workspace(client: Client, workspace_id: str, email: str, role: str) -> str:
     if role not in ROLES_VALIDOS:
         raise ValueError(f"Rol no válido: {role}")
-    client.table("workspace_members").upsert(
-        {"workspace_id": workspace_id, "user_id": user_id.strip(), "role": role},
-        on_conflict="workspace_id,user_id",
+    limpio = (email or "").strip()
+    if not limpio:
+        raise ValueError("Ingresa un correo electrónico válido.")
+    resp = client.rpc(
+        "assign_workspace_role_by_email",
+        {
+            "p_workspace_id": workspace_id,
+            "p_email": limpio,
+            "p_role": role,
+        },
     ).execute()
+    return str(resp.data)
 
 
 def eliminar_miembro_workspace(client: Client, member_id: str) -> None:
@@ -434,7 +444,6 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
     )
     rol_por_ws = {m["workspace_id"]: m["role"] for m in (mem_res.data or [])}
 
-    # Orden preferido de áreas
     orden_areas = {nombre: idx for idx, nombre in enumerate(AREAS_DEFAULT)}
     ws_rows.sort(key=lambda r: (orden_areas.get(r["name"], 99), r["name"]))
 
@@ -529,8 +538,12 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
             futuro_df = pd.DataFrame(
                 {
                     "Pronóstico": [float(x["predicted_volume"]) for x in fv_list],
-                    "Inferior": [float(x["lower_bound"]) if x["lower_bound"] is not None else 0.0 for x in fv_list],
-                    "Superior": [float(x["upper_bound"]) if x["upper_bound"] is not None else 0.0 for x in fv_list],
+                    "Inferior": [
+                        float(x["lower_bound"]) if x["lower_bound"] is not None else 0.0 for x in fv_list
+                    ],
+                    "Superior": [
+                        float(x["upper_bound"]) if x["upper_bound"] is not None else 0.0 for x in fv_list
+                    ],
                 },
                 index=pd.DatetimeIndex([x["forecast_date"] for x in fv_list], name="Fecha"),
             )
