@@ -72,8 +72,10 @@ def aplicar_estilos():
                 background-color: #F4F3EF;
             }
 
-            .block-container {
-                padding-top: 1.5rem;
+            /* Margen superior suficiente debajo del header fijo de Streamlit */
+            section[data-testid="stMain"] .block-container,
+            .main .block-container {
+                padding-top: 3.8rem;
                 padding-bottom: 2.5rem;
                 max-width: 1380px;
             }
@@ -84,7 +86,7 @@ def aplicar_estilos():
             }
 
             section[data-testid="stSidebar"] .block-container {
-                padding-top: 1.3rem;
+                padding-top: 1.4rem;
                 padding-bottom: 1.5rem;
             }
 
@@ -225,6 +227,7 @@ def aplicar_estilos():
                 border: 1px solid #E2DFD7;
                 border-radius: 10px;
                 padding: 4px;
+                margin-top: 0.25rem;
                 margin-bottom: 14px;
             }
 
@@ -535,7 +538,9 @@ def dashboard(datos, run, area):
     with col_ctrl:
         c_agrup, c_zoom = st.columns([1, 1.3])
         semanal = c_agrup.radio("Agregación", ["Diaria", "Semanal"], horizontal=True) == "Semanal"
-        ventana = c_zoom.selectbox("Ventana histórica", ["Últimos 60 días", "Últimos 30 días", "Últimos 90 días", "Todo el historial"])
+        ventana = c_zoom.selectbox(
+            "Ventana histórica", ["Últimos 60 días", "Últimos 30 días", "Últimos 90 días", "Todo el historial"]
+        )
 
     serie_limpia = datos["serie"].dropna()
     ultimo_val = float(serie_limpia.iloc[-1]) if not serie_limpia.empty else 0.0
@@ -639,7 +644,9 @@ def vista_datos(area, espacio):
         )
         return
 
-    archivo = st.file_uploader("Seleccionar archivo CSV o Excel (.xlsx)", type=["csv", "xlsx"], key=f"archivo-{espacio}")
+    archivo = st.file_uploader(
+        "Seleccionar archivo CSV o Excel (.xlsx)", type=["csv", "xlsx"], key=f"archivo-{espacio}"
+    )
     if archivo is None:
         st.caption("Sube una serie diaria agregada o registros transaccionales individuales por ticket, pedido o lead.")
         return
@@ -761,7 +768,9 @@ def modelos(area, datos, espacio, vigente):
 
     c1, c2, c3 = st.columns([1, 2, 1.1])
     h = c1.selectbox("Horizonte (días)", HORIZONTES, index=HORIZONTES.index(pref[0]), key=f"h-{ident}")
-    modelo = c2.selectbox("Estrategia de modelado", [AUTO] + MODELOS, index=([AUTO] + MODELOS).index(pref[1]), key=f"m-{ident}")
+    modelo = c2.selectbox(
+        "Estrategia de modelado", [AUTO] + MODELOS, index=([AUTO] + MODELOS).index(pref[1]), key=f"m-{ident}"
+    )
 
     with c3:
         st.write("")
@@ -828,7 +837,9 @@ def modelos(area, datos, espacio, vigente):
 def resultados(run):
     st.dataframe(run["futuro"].reset_index(), hide_index=True, width="stretch")
     st.caption("Bandas Inferior y Superior calculadas con el percentil 90 del error absoluto en validación.")
-    st.download_button("Exportar pronóstico CSV", csv(run["futuro"].reset_index()), f"cast_{run['id']}.csv", "text/csv")
+    st.download_button(
+        "Exportar pronóstico CSV", csv(run["futuro"].reset_index()), f"cast_{run['id']}.csv", "text/csv"
+    )
 
 
 def vista_alertas_y_accesos(area, espacio):
@@ -905,7 +916,9 @@ def vista_alertas_y_accesos(area, espacio):
             if puede_editar(area):
                 mapa_r = {f"{r['rule_name']} ({r['dataset_name']})": r for r in reglas}
                 c_sel, c_b1, c_b2, c_b3 = st.columns([2.4, 1, 1, 1])
-                etiqueta_r = c_sel.selectbox("Acciones sobre regla", list(mapa_r.keys()), key=f"sel_regla_{espacio}")
+                etiqueta_r = c_sel.selectbox(
+                    "Acciones sobre regla", list(mapa_r.keys()), key=f"sel_regla_{espacio}"
+                )
                 regla_obj = mapa_r[etiqueta_r]
 
                 with c_b1:
@@ -1006,7 +1019,9 @@ def vista_alertas_y_accesos(area, espacio):
             st.markdown("#### Asignar o actualizar rol por correo electrónico")
             with st.form(f"form_rol_{espacio}"):
                 c1, c2, c3 = st.columns([2.6, 1.2, 1.1])
-                email_input = c1.text_input("Correo del usuario registrado en Cast", placeholder="usuario@empresa.com")
+                email_input = c1.text_input(
+                    "Correo del usuario registrado en Cast", placeholder="usuario@empresa.com"
+                )
                 rol_input = c2.selectbox("Rol en el departamento", ["viewer", "editor", "admin"])
                 guardar_rol = c3.form_submit_button("Asignar rol", type="primary", use_container_width=True)
             if guardar_rol:
@@ -1058,7 +1073,7 @@ def historial(area):
     elegido = st.selectbox("Seleccionar corrida histórica para auditar", list(por_id), format_func=etiquetas.get)
     run = por_id[elegido]
 
-    # Compara siempre contra la versión más reciente disponible del mismo dataset
+    # Compara contra la versión más reciente disponible del mismo dataset
     ds_actual = area["datasets"].get(run["dataset"])
     real = ds_actual["serie"] if ds_actual else pd.Series(dtype=float)
     comp = run["futuro"][["Pronóstico", "Inferior", "Superior"]].join(real.rename("Real")).dropna(subset=["Real"])
@@ -1224,7 +1239,12 @@ with st.sidebar:
     )
 
     col_sync, col_out = st.columns([1.25, 1])
-    if col_sync.button("🔄 Sincronizar", key="btn_sync_sb", use_container_width=True, help="Recargar datos frescos desde Supabase"):
+    if col_sync.button(
+        "🔄 Sincronizar",
+        key="btn_sync_sb",
+        use_container_width=True,
+        help="Recargar datos frescos desde Supabase",
+    ):
         with st.spinner("Actualizando..."):
             sincronizar_desde_supabase()
         st.toast("Datos sincronizados con Supabase", icon="✅")
@@ -1239,7 +1259,9 @@ with st.sidebar:
     if activar:
         st.session_state[ds_key] = activar
     nombres = list(area["datasets"])
-    nombre = st.selectbox("Conjunto de datos activo", nombres, key=ds_key, placeholder="Sin conjuntos", disabled=not nombres)
+    nombre = st.selectbox(
+        "Conjunto de datos activo", nombres, key=ds_key, placeholder="Sin conjuntos", disabled=not nombres
+    )
 
     if nombre and nombre in area["datasets"]:
         d_sel = area["datasets"][nombre]

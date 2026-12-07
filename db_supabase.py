@@ -128,6 +128,29 @@ def _inferir_tipo_fuente(fuente: str) -> str:
     return "otro"
 
 
+def _consultar_todo_paginado(
+    client: Client,
+    tabla: str,
+    columnas: str = "*",
+    orden_cols: list[tuple[str, bool]] | None = None,
+    tam_pagina: int = 1000,
+) -> list[dict]:
+    """Lee todas las filas de una tabla paginando con .range() para evitar el tope de 1,000 filas de PostgREST."""
+    acumulado: list[dict] = []
+    offset = 0
+    while True:
+        q = client.table(tabla).select(columnas)
+        for col, es_desc in orden_cols or []:
+            q = q.order(col, desc=es_desc)
+        res = q.range(offset, offset + tam_pagina - 1).execute()
+        lote = res.data or []
+        acumulado.extend(lote)
+        if len(lote) < tam_pagina:
+            break
+        offset += tam_pagina
+    return acumulado
+
+
 def obtener_o_crear_fuente(client: Client, workspace_id: str, nombre_fuente: str) -> str:
     res = (
         client.table("data_sources")
@@ -568,7 +591,9 @@ def disparar_notificacion_regla_db(
     unidad = "%" if regla["metric_type"] == "wape_validacion_mayor_a" else datos["unidad"]
     prefijo = "[PRUEBA] " if es_prueba else ""
     asunto = f"{prefijo}Cast Alerta · {regla['rule_name']} ({workspace_name})"
-    condicion_txt = f"{TIPOS_METRICA_ALERTA.get(regla['metric_type'], regla['metric_type'])} {regla['threshold']:,.2f}"
+    condicion_txt = (
+        f"{TIPOS_METRICA_ALERTA.get(regla['metric_type'], regla['metric_type'])} {regla['threshold']:,.2f}"
+    )
 
     html = construir_html_alerta(
         workspace=workspace_name,
@@ -632,7 +657,7 @@ def evaluar_y_despachar_alertas_db(
 
 
 # ============================================================================
-# CARGA COMPLETA CON RECONSTRUCCIÓN DE VALIDACIÓN HISTÓRICA
+# CARGA COMPLETA CON PAGINACIÓN Y RECONSTRUCCIÓN DE VALIDACIÓN HISTÓRICA
 # ============================================================================
 def _reconstruir_validacion_si_aplica(
     serie: pd.Series,
@@ -658,7 +683,12 @@ def _reconstruir_validacion_si_aplica(
 
 
 def cargar_estado_usuario(client: Client, user_id: str) -> dict:
-    ws_res = client.table("workspaces").select("workspace_id, name, description").order("name", desc=False).execute()
+    ws_res = (
+        client.table("workspaces")
+        .select("workspace_id, name, description")
+        .order("name", desc=False)
+        .execute()
+    )
     ws_rows = ws_res.data or []
 
     mem_res = (
@@ -696,33 +726,32 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
     if not estado:
         return estado
 
-    ds_res = client.table("datasets").select("*").order("version", desc=False).execute()
-    datasets_rows = ds_res.data or []
+    datasets_rows = _consultar_todo_paginado(
+        client, "datasets", "*", orden_cols=[("version", False)]
+    )
     ds_by_id = {d["dataset_id"]: d for d in datasets_rows}
 
-    src_res = client.table("data_sources").select("source_id, name").execute()
-    src_by_id = {s["source_id"]: s["name"] for s in (src_res.data or [])}
+    src_rows = _consultar_todo_paginado(client, "data_sources", "source_id, name")
+    src_by_id = {s["source_id"]: s["name"] for s in src_rows}
 
-    obs_res = (
-        client.table("time_series_observations")
-        .select("*")
-        .order("period_start", desc=False)
-        .limit(20000)
-        .execute()
+    obs_rows = _consultar_todo_paginado(
+        client,
+        "time_series_observations",
+        "*",
+        orden_cols=[("dataset_id", False), ("period_start", False)],
     )
     obs_by_ds: dict[str, list] = {}
-    for o in obs_res.data or []:
+    for o in obs_rows:
         obs_by_ds.setdefault(o["dataset_id"], []).append(o)
 
-    iss_res = (
-        client.table("data_quality_issues")
-        .select("*")
-        .order("row_number", desc=False)
-        .limit(5000)
-        .execute()
+    iss_rows = _consultar_todo_paginado(
+        client,
+        "data_quality_issues",
+        "*",
+        orden_cols=[("dataset_id", False), ("row_number", False)],
     )
     iss_by_ds: dict[str, list] = {}
-    for q in iss_res.data or []:
+    for q in iss_rows:
         iss_by_ds.setdefault(q["dataset_id"], []).append(q)
 
     series_por_dataset_id: dict[str, pd.Series] = {}
@@ -766,21 +795,22 @@ def cargar_estado_usuario(client: Client, user_id: str) -> dict:
         estado[ws_name]["datasets"][d["name"]] = ficha_ds
         estado[ws_name]["dataset_versions"][(d["name"], d["version"])] = ficha_ds
 
-    runs_res = client.table("forecast_runs").select("*").order("created_at", desc=True).execute()
-    fvals_res = (
-        client.table("forecast_values")
-        .select("*")
-        .order("forecast_date", desc=False)
-        .limit(20000)
-        .execute()
+    runs_rows = _consultar_todo_paginado(
+        client, "forecast_runs", "*", orden_cols=[("created_at", True)]
+    )
+    fvals_rows = _consultar_todo_paginado(
+        client,
+        "forecast_values",
+        "*",
+        orden_cols=[("forecast_id", False), ("forecast_date", False)],
     )
     fvals_by_run: dict[str, list] = {}
-    for fv in fvals_res.data or []:
+    for fv in fvals_rows:
         fvals_by_run.setdefault(fv["forecast_id"], []).append(fv)
 
     cache_validacion: dict[tuple[str, int, str], tuple] = {}
 
-    for r in runs_res.data or []:
+    for r in runs_rows:
         d = ds_by_id.get(r["dataset_id"])
         if not d:
             continue
