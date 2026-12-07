@@ -2,7 +2,6 @@ from csv import Error as ErrorCSV
 from datetime import datetime, timezone
 from io import BytesIO, StringIO
 from pathlib import Path
-from uuid import uuid4
 from zipfile import BadZipFile
 
 import pandas as pd
@@ -10,6 +9,13 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from asistente_pm import responder_pm
+from db_supabase import (
+    cargar_estado_desde_db,
+    guardar_dataset_db,
+    guardar_pronostico_db,
+    obtener_cliente,
+    registrar_evento_db,
+)
 from motor import AUTO, CONTEO, HORIZONTES, MODELOS, agrupar, limpiar, pronosticar
 
 st.set_page_config(
@@ -196,13 +202,30 @@ def ahora():
 
 
 def registrar(area, tipo, nombre, estado, detalle):
-    area["eventos"].insert(0, dict(Fecha=ahora(), Proceso=tipo, Conjunto=nombre, Estado=estado, Detalle=detalle))
+    client = obtener_cliente()
+    evento = registrar_evento_db(client, area["workspace_id"], tipo, nombre, estado, detalle)
+    area["eventos"].insert(0, evento)
 
 
-def guardar_datos(area, nombre, fuente, serie, errores, validas, total, promedio, huecos, unidad):
-    anterior = area["datasets"].get(nombre)
-    version = anterior["version"] + 1 if anterior else 1
-    datos = dict(
+def guardar_datos(
+    area,
+    nombre,
+    fuente,
+    serie,
+    errores,
+    validas,
+    total,
+    promedio,
+    huecos,
+    unidad,
+    frame_crudo=None,
+    col_fecha=None,
+    col_valor=None,
+):
+    client = obtener_cliente()
+    datos = guardar_dataset_db(
+        client=client,
+        workspace_id=area["workspace_id"],
         nombre=nombre,
         fuente=fuente,
         serie=serie,
@@ -212,39 +235,65 @@ def guardar_datos(area, nombre, fuente, serie, errores, validas, total, promedio
         promedio=promedio,
         huecos=huecos,
         unidad=unidad,
-        version=version,
+        frame_crudo=frame_crudo,
+        col_fecha=col_fecha,
+        col_valor=col_valor,
     )
     area["datasets"][nombre] = datos
-    registrar(area, "Importación", nombre, "Completada", f"v{version} · {validas}/{total} filas válidas · {fuente}")
+    area["eventos"].insert(
+        0,
+        dict(
+            Fecha=ahora(),
+            Proceso="Importación",
+            Conjunto=nombre,
+            Estado="Completada",
+            Detalle=f"v{datos['version']} · {validas}/{total} filas válidas · {fuente}",
+        ),
+    )
     return datos
 
 
 def ejecutar(area, datos, h, modelo):
+    client = obtener_cliente()
     resultado = pronosticar(datos["serie"], h, modelo, datos["huecos"])
-    resultado.update(
-        id=uuid4().hex[:8],
-        fecha=ahora(),
-        dataset=datos["nombre"],
-        version=datos["version"],
-        horizonte=h,
-        seleccion=modelo,
-        corte=datos["serie"].index[-1],
-        promedio=datos["promedio"],
+    run_guardado = guardar_pronostico_db(client, area["workspace_id"], datos, h, modelo, resultado)
+    area["runs"].insert(0, run_guardado)
+    area["eventos"].insert(
+        0,
+        dict(
+            Fecha=ahora(),
+            Proceso="Pronóstico",
+            Conjunto=datos["nombre"],
+            Estado="Completado",
+            Detalle=f"{run_guardado['modelo']} · {h} días · {run_guardado['id']}",
+        ),
     )
-    area["runs"].insert(0, resultado)
-    registrar(area, "Pronóstico", datos["nombre"], "Completado", f"{resultado['modelo']} · {h} días · {resultado['id']}")
-    return resultado
+    return run_guardado
 
 
 def estado_inicial():
-    areas = {nombre: {"datasets": {}, "eventos": [], "runs": []} for nombre in AREAS}
-    demo = pd.read_csv(BytesIO(EJEMPLO))
-    serie, errores, validas = limpiar(demo, "Fecha", "Tickets", True, "Punto", True)
-    op = areas["Operaciones"]
-    datos = guardar_datos(
-        op, "Tickets de ejemplo", "CSV simulado", serie, errores, validas, len(demo), False, HUECOS[0], "Tickets"
-    )
-    ejecutar(op, datos, 14, AUTO)
+    client = obtener_cliente()
+    areas = cargar_estado_desde_db(client)
+    op = areas.get("Operaciones")
+    if op and not op["datasets"]:
+        demo = pd.read_csv(BytesIO(EJEMPLO))
+        serie, errores, validas = limpiar(demo, "Fecha", "Tickets", True, "Punto", True)
+        datos = guardar_datos(
+            op,
+            "Tickets de ejemplo",
+            "CSV simulado",
+            serie,
+            errores,
+            validas,
+            len(demo),
+            False,
+            HUECOS[0],
+            "Tickets",
+            frame_crudo=demo,
+            col_fecha="Fecha",
+            col_valor="Tickets",
+        )
+        ejecutar(op, datos, 14, AUTO)
     return areas
 
 
@@ -366,6 +415,9 @@ def vista_datos(area, espacio):
                 operacion == "Promedio" and valor != CONTEO,
                 huecos,
                 "Eventos" if valor == CONTEO else valor,
+                frame_crudo=frame,
+                col_fecha=fecha,
+                col_valor=None if valor == CONTEO else valor,
             )
             st.session_state[f"activar-{espacio}"] = nombre
             st.session_state[f"aviso-{espacio}"] = (
@@ -407,7 +459,7 @@ def modelos(area, datos, espacio, vigente):
         try:
             vigente = ejecutar(area, datos, h, modelo)
             st.session_state["preferencias"][ident] = (h, modelo)
-            st.success(f"Pronóstico guardado en esta sesión · {vigente['id']}")
+            st.success(f"Pronóstico guardado en Supabase · {vigente['id']}")
         except ValueError as e:
             registrar(area, "Pronóstico", datos["nombre"], "Fallido", str(e))
             st.error(str(e))
@@ -420,15 +472,16 @@ def modelos(area, datos, espacio, vigente):
         )
         if vigente["fallos"]:
             st.warning("Modelos sin ajuste válido: " + ", ".join(vigente["fallos"]))
-        val = vigente["validacion"].set_index("Fecha")
-        st.markdown("**Validación histórica del modelo elegido**")
-        st.plotly_chart(
-            grafica(
-                [("Real", val.Real, "#1E242B", "solid"), ("Pronóstico", val["Pronóstico"], "#A85A3A", "dash")],
-                datos["unidad"],
-            ),
-            width="stretch",
-        )
+        if vigente.get("validacion") is not None and not vigente["validacion"].empty:
+            val = vigente["validacion"].set_index("Fecha")
+            st.markdown("**Validación histórica del modelo elegido**")
+            st.plotly_chart(
+                grafica(
+                    [("Real", val.Real, "#1E242B", "solid"), ("Pronóstico", val["Pronóstico"], "#A85A3A", "dash")],
+                    datos["unidad"],
+                ),
+                width="stretch",
+            )
         resultados(vigente)
 
 
@@ -583,7 +636,7 @@ with st.sidebar:
     nombres = list(area["datasets"])
     nombre = st.selectbox("Conjunto activo", nombres, key=ds_key, placeholder="Carga un archivo", disabled=not nombres)
     st.divider()
-    st.caption("Sesión local activa · Datos en memoria.")
+    st.caption("Conectado a Supabase PostgreSQL.")
 
 pagina_seleccionada = st.segmented_control(
     "Sección",

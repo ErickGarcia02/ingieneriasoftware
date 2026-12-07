@@ -1,6 +1,7 @@
+import os
+import streamlit as st
 from openai import OpenAI
 
-GROQ_API_KEY = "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"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 FAQ_PM_Y_FORECASTING = """
@@ -45,10 +46,19 @@ Tus reglas de respuesta:
 """
 
 
+def _obtener_groq_key() -> str:
+    try:
+        if "GROQ_API_KEY" in st.secrets:
+            return str(st.secrets["GROQ_API_KEY"]).strip()
+    except Exception:
+        pass
+    return os.getenv("GROQ_API_KEY", "").strip()
+
+
 def responder_pm(mensaje: str, historial: list[dict]) -> str:
-    clave = GROQ_API_KEY.strip()
-    if not clave or clave == "PEGA_AQUI_TU_API_KEY_DE_GROQ":
-        raise ValueError("Configura tu API Key de Groq en GROQ_API_KEY dentro de asistente_pm.py.")
+    clave = _obtener_groq_key()
+    if not clave:
+        raise ValueError("Configura tu API Key de Groq en GROQ_API_KEY dentro de .streamlit/secrets.toml o variables de entorno.")
 
     cliente = OpenAI(
         api_key=clave,
